@@ -15,7 +15,7 @@
   'use strict';
   const M = window.MPG;
   let net = null, cfg = null, flip = false, myT = 0, myS = 0;
-  let claimed = {}, pend = {}, gseq = 0, lastSend = 0, lastJson = '';
+  let claimed = {}, pend = {}, gseq = 0, lastSend = 0, lastJson = '', spend = [0, 0], lastSafe = 0;
   const KINDS = ['', 'stealth', 'guard', 'blaze'];
   const SPX = [8.5, 10.5, 12.5];
 
@@ -36,7 +36,7 @@
     M.slot = myS; M.myT = myT;
     M.t0 = game.t0; M.bt0 = game.t0 + 4400;      // 4.4秒 = イントロの長さ
     M.rt0 = M.bt0; M.rts = 0; M.rrT = 0; M.rrL = 0;
-    claimed = {}; pend = {}; gseq = 0; lastSend = 0; lastJson = '';
+    claimed = {}; pend = {}; gseq = 0; lastSend = 0; lastJson = ''; spend = [0, 0]; lastSafe = 0;
     M.U = {}; M.dropped = false; M.reqT = 0; M.reqL = 0;
     M.on = true;
     refreshHost();
@@ -47,6 +47,13 @@
     const n = net;
     M.on = false; M.U = {}; M.net = null; net = null; cfg = null;
     if (n) n.leave();
+  };
+
+  /* 試合が終わったあと：ルームは抜けずにロビーへ戻る(通信層の backToLobby) */
+  M.toLobby = function () {
+    const n = net;
+    M.on = false; M.U = {}; M.net = null; net = null; cfg = null;
+    if (n) n.backToLobby().catch(e => console.error(e));
   };
 
   /* ---------- ユニット作成（自分のチームが必ず team 0 ＝画面の下） ---------- */
@@ -97,6 +104,15 @@
   /* ---------- 時計（全員同じサーバー時刻で進める） ---------- */
   M.introT = () => Math.max(0, (net.now() - M.t0) / 1000);
   M.left = () => net ? Math.min(180, 180 - (net.now() - M.bt0) / 1000) : 180;
+  M.elapsed = () => net ? (net.now() - M.bt0) / 1000 : 0;      // バトル開始からの経過秒(強奪の制限時間用)
+  /* 強奪：金庫へ与えたダメージ(自分が持ち主のキャラの分)。0.09秒ぶんまとめて全員へ配る。t=自分の画面での金庫のチーム → Aチーム基準に直して送る */
+  M.sendSafe = (t, d) => { spend[flip ? 1 - t : t] += d; };
+  function flushSafe(now) {
+    lastSafe = now;
+    for (let c = 0; c < 2; c++) {
+      if (spend[c] > 0) { net.sendEvent({ k: 's', t: c, d: Math.round(spend[c] * 10) / 10 }); spend[c] = 0; }
+    }
+  }
   /* ノックアウト：ラウンドごとの時計。全員が同じサーバー時刻で進める */
   M.now = () => net ? net.now() : Date.now();
   M.roundT = () => net ? (net.now() - M.rt0) / 1000 : 0;
@@ -141,7 +157,7 @@
     const al = !!(e.fl & 1);
     if (al && !u.alive) {
       if (e.ts <= (u.dieTs || 0)) return;        // やられる前に送られた古い状態は無視
-      u.alive = true; u.root.visible = true; u.hp = e.hp; u.x = n.x; u.z = n.z; u.ammo = 3; u.fz = 0; u.bf = null;
+      u.alive = true; u.root.visible = true; u.hp = e.hp; u.x = n.x; u.z = n.z; u.ammo = u.c.a.am || 3; u.fz = 0; u.bf = null; u.rsh = (typeof RSH_T === 'number' ? RSH_T : 2.5);
       try { fx(u.x, 1, u.z, 0xffffff, 12); } catch (_) {}
     } else if (!al && u.alive) {
       u.dieTs = Math.max(u.dieTs || 0, e.ts);
@@ -190,6 +206,7 @@
       if (own) adopt(u);
     }
     const now = performance.now();
+    if ((spend[0] > 0 || spend[1] > 0) && now - lastSafe > 90) flushSafe(now);
     if (now - lastSend < 60) return;
     const arr = [];
     for (const u of U) if (!u.rem && u.slot != null) arr.push(pack(u, now));
@@ -266,6 +283,7 @@
     switch (ev.k) {
       case 'r': koRoundEnd(ev.w < 0 ? -1 : (ev.w === myT ? 0 : 1), ev.ts, ev.q); break;
       case 'a': replay(ev); break;
+      case 's': if (typeof hsNet === 'function') hsNet(flip ? 1 - ev.t : ev.t, +ev.d || 0); break;   // 強奪：他の人が金庫に与えたダメージ
       case 'b': {      // 他の端末でブッシュが焼かれた：まだ残っているマスだけ、こちらでも焼く
         if (state !== 'play' || !Array.isArray(ev.t)) break;
         let n = 0, lx = 0, lz = 0;
@@ -299,7 +317,7 @@
         v.dieTs = Math.max(v.dieTs || 0, ev.ts || 0);
         v.stt.d++;
         const k = M.U[ev.b];
-        if (k && k !== v) k.stt.k++;
+        if (k && k !== v) { k.stt.k++; if (typeof woKill === 'function') woKill(v, k); }
         if (v.alive) die(v, null, true);
         break;
       }

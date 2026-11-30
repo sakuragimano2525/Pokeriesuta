@@ -14,6 +14,7 @@ const FLAME_W=.5;   /* ユニバードの炎の基準幅。攻撃範囲(エイ�
 
 /* ---------- テクスチャアトラス(4x4, 各64px。白+アルファのみ) ---------- */
 const TILE={glow:0,flare:1,smoke:2,ring:3,flame:4,shard:5,snow:6,streak:7,dot:8,cres:9,cross:10,star:11,hex:12,rays:13,blot:14,crack:15};
+const CT={p0:0,p1:1,p2:2,bhc:3,ypl:4,spk:5,bhr:6,ybl:7};   /* カラー素材アトラス(catlas)のタイル番号 */
 function atlas(){const c=document.createElement('canvas');c.width=c.height=256;const x=c.getContext('2d');
  const tl=(i,f)=>{x.save();x.translate(i%4*64,Math.floor(i/4)*64);x.beginPath();x.rect(0,0,64,64);x.clip();f();x.restore()};
  const rg=(r,st)=>{const g=x.createRadialGradient(32,32,0,32,32,r);st.forEach(s=>g.addColorStop(s[0],`rgba(255,255,255,${s[1]})`));return g};
@@ -35,6 +36,70 @@ function atlas(){const c=document.createElement('canvas');c.width=c.height=256;c
  tl(15,()=>{x.translate(32,32);x.strokeStyle='#fff';x.lineCap='round';for(let i=0;i<9;i++){x.save();x.rotate(i/9*TAU+rnd()*.3);x.lineWidth=2.6;x.beginPath();x.moveTo(3,0);let p=3;while(p<30){p+=R(4,8);x.lineTo(p,R(-3,3))}x.stroke();x.lineWidth=1.4;x.beginPath();x.moveTo(14,0);x.lineTo(22,R(-9,9));x.stroke();x.restore()}});
  const t=new T.CanvasTexture(c);t.generateMipmaps=false;t.minFilter=T.LinearFilter;t.magFilter=T.LinearFilter;return t}
 
+/* ---------- カラー素材アトラス(4x4, 各128px, RGBA・乗算済みアルファ) ----------
+   惑星3種 / ブラックホールの渦とリング / ヨーヨーの円盤と羽根 / 4方向キラキラ を「絵」として起動時に1回だけ焼く。
+   以降は他のパーティクルと同じインスタンシングで描くので、追加の描画負荷はほぼ無し */
+function catlas(){const c=document.createElement('canvas');c.width=c.height=512;const x=c.getContext('2d');
+ const tl=(i,f)=>{x.save();x.translate(i%4*128+64,Math.floor(i/4)*128+64);x.beginPath();x.rect(-64,-64,128,128);x.clip();f();x.restore()};
+ const rg=(cx,cy,r0,r1,st)=>{const g=x.createRadialGradient(cx,cy,r0,cx,cy,r1);st.forEach(a=>g.addColorStop(a[0],a[1]));return g};
+ const lg=(x0,y0,x1,y1,st)=>{const g=x.createLinearGradient(x0,y0,x1,y1);st.forEach(a=>g.addColorStop(a[0],a[1]));return g};
+ const circ=(cx,cy,r)=>{x.beginPath();x.arc(cx,cy,r,0,TAU)};
+ const glw=(col,b)=>{x.shadowColor=col;x.shadowBlur=b};
+ /* 楕円の輪(リング)  half: 0=全周 1=奥側(上半分) 2=手前側(下半分) */
+ const arc=(rx,ry,rot,half,col,lw,gc,gb,al)=>{x.save();x.globalAlpha=al==null?1:al;x.rotate(rot);x.beginPath();x.ellipse(0,0,rx,ry,0,half==1?PI:0,half==1?TAU:half==2?PI:TAU);x.strokeStyle=col;x.lineWidth=lw;x.lineCap='round';glw(gc,gb);x.stroke();x.restore()};
+ /* 帯状のリング(土星) */
+ const band=(rx0,ry0,rx1,ry1,rot,half,col,al,gc,gb)=>{x.save();x.rotate(rot);x.beginPath();x.rect(-70,half==1?-70:0,140,70);x.clip();x.globalAlpha=al;x.beginPath();x.ellipse(0,0,rx1,ry1,0,0,TAU);x.moveTo(rx0,0);x.ellipse(0,0,rx0,ry0,0,0,TAU,true);x.fillStyle=col;glw(gc,gb);x.fill();x.restore()};
+ /* うねる縞 */
+ const sw=(y0,y1,w,col,R)=>{x.beginPath();x.moveTo(-R,y0);x.bezierCurveTo(-R*.35,y0-8,R*.35,y1-10,R,y1);x.strokeStyle=col;x.lineWidth=w;x.lineCap='round';x.stroke()};
+ /* 球体：ベースのグラデ + 縞 + 右下の陰 + 縁のうすいライト + 左上のハイライト */
+ const ball=(R,st,str)=>{circ(0,0,R);x.fillStyle=rg(-R*.34,-R*.4,R*.04,R*1.2,st);x.fill();
+  x.save();circ(0,0,R);x.clip();str();x.fillStyle=rg(R*.28,R*.34,R*.35,R*1.15,[[0,'rgba(0,10,90,0)'],[1,'rgba(0,10,90,.4)']]);x.fillRect(-R,-R,R*2,R*2);x.restore();
+  x.save();circ(0,0,R-.9);x.strokeStyle='rgba(200,240,255,.55)';x.lineWidth=1.5;x.stroke();x.restore();
+  x.save();x.translate(-R*.4,-R*.44);x.rotate(-.62);x.fillStyle='rgba(255,255,255,.95)';glw('#fff',3);x.beginPath();x.ellipse(0,0,R*.2,R*.12,0,0,TAU);x.fill();x.restore()};
+ /* 0: 惑星A 青むらさき + 白いリング + 水色の衛星 */
+ tl(0,()=>{const R=30;
+  arc(43,14,.06,1,'rgba(190,235,255,.95)',2.2,'#5ad0ff',6,.5);
+  ball(R,[[0,'#a6b6ff'],[.4,'#4f5cf4'],[1,'#1c2bd6']],()=>{sw(-14,-10,5,'rgba(25,45,235,.75)',R);sw(-6,-2,8,'rgba(225,212,255,.9)',R);sw(5,11,5,'rgba(150,160,255,.65)',R);sw(15,19,6,'rgba(30,60,240,.55)',R)});
+  arc(43,14,.06,2,'rgba(210,245,255,.98)',2.4,'#5ad0ff',7);
+  x.save();circ(-23,23,7.6);x.fillStyle=rg(-25,21,.5,8.4,[[0,'#d8ffff'],[.35,'#22d6ff'],[1,'#0a70e8']]);glw('#38c8ff',7);x.fill();x.restore()});
+ /* 1: 惑星B 水色 + 太い土星リング */
+ tl(1,()=>{const R=30;
+  band(31,8.5,47,16,.36,1,lg(-46,0,46,0,[[0,'#a8f4ff'],[.5,'#e8ffff'],[1,'#8ee6ff']]),.7,'#6adcff',6);
+  ball(R,[[0,'#d2ffff'],[.4,'#2fe0fb'],[1,'#0f7af2']],()=>{sw(-10,3,9,'rgba(10,84,238,.8)',R);sw(12,22,5,'rgba(10,96,240,.6)',R);sw(-2,9,3,'rgba(170,255,255,.55)',R)});
+  band(31,8.5,47,16,.36,2,lg(-46,0,46,0,[[0,'#bff8ff'],[.5,'#f2ffff'],[1,'#8ee6ff']]),1,'#6adcff',6)});
+ /* 2: 惑星C 青 + 水色の波縞 + 外側のハロー輪 */
+ tl(2,()=>{const R=29;
+  circ(0,0,45);x.fillStyle=rg(0,0,28,45,[[0,'rgba(60,130,255,0)'],[1,'rgba(70,150,255,.3)']]);x.fill();
+  ball(R,[[0,'#8defff'],[.38,'#2f84f6'],[1,'#1a3fd8']],()=>{for(const a of[[-7,2.2,5,'rgba(70,240,252,.92)'],[6,2.6,6.5,'rgba(48,232,248,.95)'],[17,2.2,4.5,'rgba(110,245,255,.8)']]){x.beginPath();for(let u=-R;u<=R;u+=3){const v=a[0]+Math.sin(u*.21+a[0])*a[1]+u*.1;u==-R?x.moveTo(u,v):x.lineTo(u,v)}x.strokeStyle=a[3];x.lineWidth=a[2];x.lineJoin='round';x.stroke()}});
+  x.save();circ(0,0,44.5);x.strokeStyle='rgba(140,238,255,.88)';x.lineWidth=1.8;glw('#4ab8ff',6);x.stroke();x.restore();
+  circ(0,0,40);x.strokeStyle='rgba(110,200,255,.28)';x.lineWidth=1.2;x.stroke()});
+ /* 3: ブラックホール本体(暗い中心 + 水色の渦の腕)。ゲーム中はこれをぐるぐる回す */
+ tl(3,()=>{
+  circ(0,0,62);x.fillStyle=rg(0,0,4,62,[[0,'rgba(12,0,36,1)'],[.2,'rgba(24,0,64,1)'],[.33,'rgba(28,150,255,.97)'],[.52,'rgba(72,236,250,.88)'],[.72,'rgba(70,100,255,.5)'],[1,'rgba(100,60,255,0)']]);x.fill();
+  x.fillStyle=rg(0,0,14,58,[[0,'rgba(225,255,255,0)'],[.3,'rgba(225,255,255,.5)'],[.7,'rgba(225,255,255,.42)'],[1,'rgba(225,255,255,0)']]);
+  for(let a=0;a<3;a++){const o=[],q=[];for(let i=0;i<=26;i++){const t=i/26,r=14+t*44,an=a*TAU/3+t*3.6,w=3.6*(1-t*.5)*Math.min(1,t*6+.25);o.push([Math.cos(an)*(r+w),Math.sin(an)*(r+w)]);q.push([Math.cos(an)*(r-w),Math.sin(an)*(r-w)])}
+   x.beginPath();o.forEach((v,i)=>i?x.lineTo(v[0],v[1]):x.moveTo(v[0],v[1]));q.reverse().forEach(v=>x.lineTo(v[0],v[1]));x.closePath();x.fill()}
+  circ(0,0,17);x.fillStyle=rg(0,0,0,17,[[0,'#0a0020'],[.65,'#1a0044'],[1,'rgba(36,8,100,0)']]);x.fill();
+  x.save();circ(0,0,15.5);x.strokeStyle='rgba(170,250,255,.4)';x.lineWidth=1.4;glw('#5ae8ff',4);x.stroke();x.restore()});
+ /* 4: ヨーヨーの円盤(水色〜青のふち) */
+ tl(4,()=>{
+  circ(0,0,62);x.fillStyle=rg(0,0,40,62,[[0,'rgba(60,120,255,0)'],[.5,'rgba(80,130,255,.3)'],[1,'rgba(80,120,255,0)']]);x.fill();
+  circ(0,0,51);x.fillStyle=rg(0,0,30,51,[[0,'#1c58ff'],[.6,'#1f8cff'],[.82,'#36d8ff'],[.93,'#b9f6ff'],[1,'#53b8ff']]);x.fill();
+  circ(0,0,34);x.fillStyle=rg(0,0,0,34,[[0,'#14206e'],[.6,'#1a3cc8'],[1,'#1f6cff']]);x.fill();
+  circ(0,0,48.5);x.strokeStyle='rgba(235,255,255,.75)';x.lineWidth=1.6;x.stroke()});
+ /* 5: 4方向キラキラ(白。色は描画時に乗算で変える) */
+ tl(5,()=>{x.fillStyle=rg(0,0,0,30,[[0,'rgba(255,255,255,.9)'],[.25,'rgba(255,255,255,.3)'],[1,'rgba(255,255,255,0)']]);x.fillRect(-64,-64,128,128);
+  x.fillStyle='#fff';glw('#fff',10);x.beginPath();x.moveTo(0,-56);x.quadraticCurveTo(4,-4,56,0);x.quadraticCurveTo(4,4,0,56);x.quadraticCurveTo(-4,4,-56,0);x.quadraticCurveTo(-4,-4,0,-56);x.fill()});
+ /* 6: ブラックホールのリング(奥側はうすく、手前側は明るく) */
+ tl(6,()=>{
+  arc(56,21,.46,0,'rgba(120,225,255,.22)',10,'#5ae0ff',12);
+  arc(54,20,.46,1,'rgba(235,250,255,.8)',2.4,'#7ae4ff',8,.5);arc(54,20,.46,2,'#ffffff',3,'#7ae4ff',9);
+  arc(47,16.5,.52,1,'rgba(210,235,255,.7)',1.5,'#9ad0ff',4,.4);arc(47,16.5,.52,2,'rgba(240,248,255,.95)',1.9,'#9ad0ff',5)});
+ /* 7: ヨーヨーの羽根(暗い紺のうず巻き) + 中心のマゼンタ。ゲーム中はこれを高速回転 */
+ tl(7,()=>{x.fillStyle='#0d1468';for(let i=0;i<7;i++){x.save();x.rotate(i*TAU/7);x.beginPath();x.moveTo(5,-2);x.bezierCurveTo(14,-13,31,-12,35,3);x.bezierCurveTo(24,-3,14,3,6,6);x.closePath();x.fill();x.restore()}
+  circ(0,0,6.5);x.fillStyle=rg(0,0,0,6.5,[[0,'#ffd0ff'],[.5,'#e22cff'],[1,'#8a0ee0']]);glw('#ff5cff',8);x.fill()});
+ const t=new T.CanvasTexture(c);t.generateMipmaps=false;t.minFilter=T.LinearFilter;t.magFilter=T.LinearFilter;t.premultiplyAlpha=true;return t}
+
 /* ---------- インスタンシング粒子レイヤー ---------- */
 const VS=`attribute vec3 iPos;attribute vec3 iD;attribute vec4 iCol;attribute vec4 iP;varying vec2 vUv;varying vec4 vCol;varying float vT;
 void main(){vec2 q=position.xy;float sz=iP.x,rt=iP.y,m=iP.w;vec2 r=vec2(cos(rt)*q.x-sin(rt)*q.y,sin(rt)*q.x+cos(rt)*q.y);
@@ -44,36 +109,41 @@ else if(m>1.5){p=(modelViewMatrix*vec4(iPos+vec3(r.x,0.,r.y)*sz,1.0)).xyz;}
 else{p.xy+=r*sz;}
 vUv=q+.5;vCol=iCol;vT=iP.z;gl_Position=projectionMatrix*vec4(p,1.0);}`;
 const FS=`uniform sampler2D tex;varying vec2 vUv;varying vec4 vCol;varying float vT;
-void main(){float c=mod(vT,4.),r=3.-floor(vT/4.);vec2 uv=(vec2(c,r)+clamp(vUv,.012,.988))/4.;vec4 t=texture2D(tex,uv);gl_FragColor=vec4(vCol.rgb,vCol.a*t.a);}`;
-const SZ=26;           /* 1粒子のシミュレーション領域 */
+void main(){float ti=floor(vT+.5),c=mod(ti,4.),r=3.-floor(ti/4.);vec2 uv=(vec2(c,r)+clamp(vUv,.012,.988))/4.;vec4 t=texture2D(tex,uv);gl_FragColor=vec4(vCol.rgb,vCol.a*t.a);}`;
+/* カラーレイヤー用：テクスチャの色をそのまま使う(乗算済みアルファ。粒子色は乗算で色味を変える) */
+const FS2=`uniform sampler2D tex;varying vec2 vUv;varying vec4 vCol;varying float vT;
+void main(){float ti=floor(vT+.5),c=mod(ti,4.),r=3.-floor(ti/4.);vec2 uv=(vec2(c,r)+clamp(vUv,.012,.988))/4.;vec4 t=texture2D(tex,uv);gl_FragColor=vec4(t.rgb*vCol.rgb*vCol.a,t.a*vCol.a);}`;
+const SZ=27;           /* 1粒子のシミュレーション領域 */
 class Layer{
- constructor(cap,add,tex,order){this.cap=cap;this.n=0;this.i=0;this.s=new Float32Array(cap*SZ);
+ constructor(cap,add,tex,order,rgb){this.cap=cap;this.n=0;this.i=0;this.s=new Float32Array(cap*SZ);
   this.pos=new Float32Array(cap*3);this.dd=new Float32Array(cap*3);this.col=new Float32Array(cap*4);this.pp=new Float32Array(cap*4);
   const g=new T.InstancedBufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute([-.5,-.5,0,.5,-.5,0,.5,.5,0,-.5,.5,0],3));g.setIndex([0,1,2,0,2,3]);
   this.A=[['iPos',this.pos,3],['iD',this.dd,3],['iCol',this.col,4],['iP',this.pp,4]].map(([k,a,n])=>{const at=new T.InstancedBufferAttribute(a,n);at.setUsage(T.DynamicDrawUsage);g.setAttribute(k,at);return at});
   g.instanceCount=0;this.g=g;
-  const m=new T.ShaderMaterial({uniforms:{tex:{value:tex}},vertexShader:VS,fragmentShader:FS,transparent:true,depthWrite:false,depthTest:true,side:T.DoubleSide,blending:add?T.AdditiveBlending:T.NormalBlending});
+  const m=new T.ShaderMaterial({uniforms:{tex:{value:tex}},vertexShader:VS,fragmentShader:rgb?FS2:FS,premultipliedAlpha:!!rgb,transparent:true,depthWrite:false,depthTest:true,side:T.DoubleSide,blending:add?T.AdditiveBlending:T.NormalBlending});
   this.mesh=new T.Mesh(g,m);this.mesh.frustumCulled=false;this.mesh.renderOrder=order}
  clear(){this.s.fill(0);this.n=0;this.g.instanceCount=0}
- add(tile,x,y,z,vx,vy,vz,life,s0,s1,c0,c1,a0,a1,gr,dr,rot,rv,str,mode){
+ add(tile,x,y,z,vx,vy,vz,life,s0,s1,c0,c1,a0,a1,gr,dr,rot,rv,str,mode,fin){
   let k=this.i;this.i=(this.i+1)%this.cap;const s=this.s,o=k*SZ,A=H(c0),B=H(c1);
   s[o]=x;s[o+1]=y;s[o+2]=z;s[o+3]=vx;s[o+4]=vy;s[o+5]=vz;s[o+6]=Math.max(.016,life);s[o+7]=0;s[o+8]=s0;s[o+9]=s1;s[o+10]=rot||0;s[o+11]=rv||0;s[o+12]=gr||0;s[o+13]=dr||0;s[o+14]=str||0;s[o+15]=mode||0;s[o+16]=tile;
-  s[o+17]=A[0];s[o+18]=A[1];s[o+19]=A[2];s[o+20]=B[0];s[o+21]=B[1];s[o+22]=B[2];s[o+23]=a0;s[o+24]=a1;s[o+25]=1}
+  s[o+17]=A[0];s[o+18]=A[1];s[o+19]=A[2];s[o+20]=B[0];s[o+21]=B[1];s[o+22]=B[2];s[o+23]=a0;s[o+24]=a1;s[o+25]=1;s[o+26]=fin==null?.035:fin}
  update(dt){const s=this.s,P=this.pos,D=this.dd,C=this.col,Pp=this.pp;let n=0;
   for(let k=0;k<this.cap;k++){const o=k*SZ;if(!s[o+25])continue;
    const age=s[o+7]+dt,life=s[o+6];if(age>=life){s[o+25]=0;continue}s[o+7]=age;const kk=age/life,m=s[o+15];
    if(m!=1){const dr=1/(1+s[o+13]*dt);s[o+3]*=dr;s[o+4]=(s[o+4]-s[o+12]*dt)*dr;s[o+5]*=dr;s[o]+=s[o+3]*dt;s[o+1]+=s[o+4]*dt;s[o+2]+=s[o+5]*dt;if(s[o+1]<.04&&s[o+12]>0){s[o+1]=.04;s[o+4]*=-.35;s[o+3]*=.7;s[o+5]*=.7}}
-   const a=(s[o+23]+(s[o+24]-s[o+23])*kk)*Math.min(1,age/.035),i3=n*3,i4=n*4,sc=s[o+8]+(s[o+9]-s[o+8])*kk;
+   const a=(s[o+23]+(s[o+24]-s[o+23])*kk)*Math.min(1,age/s[o+26]),i3=n*3,i4=n*4,sc=s[o+8]+(s[o+9]-s[o+8])*kk;
    P[i3]=s[o];P[i3+1]=s[o+1];P[i3+2]=s[o+2];
    if(m==1){D[i3]=s[o+3];D[i3+1]=s[o+4];D[i3+2]=s[o+5]}else if(s[o+14]>0){D[i3]=-s[o+3]*s[o+14];D[i3+1]=-s[o+4]*s[o+14];D[i3+2]=-s[o+5]*s[o+14]}else{D[i3]=D[i3+1]=D[i3+2]=0}
    C[i4]=s[o+17]+(s[o+20]-s[o+17])*kk;C[i4+1]=s[o+18]+(s[o+21]-s[o+18])*kk;C[i4+2]=s[o+19]+(s[o+22]-s[o+19])*kk;C[i4+3]=a;
    Pp[i4]=sc;Pp[i4+1]=s[o+10]+s[o+11]*age;Pp[i4+2]=s[o+16];Pp[i4+3]=m==1||s[o+14]>0?1:m;n++}
   this.n=n;this.g.instanceCount=n;this.A.forEach(at=>{at.updateRange.count=-1;at.needsUpdate=true})}}
-let LA=null,LN=null;
-const E=(L,t,x,y,z,vx,vy,vz,life,s0,s1,c0,c1,a0,a1,g,d,rot,rv,str,mode)=>(L?LN:LA).add(t,x,y,z,vx,vy,vz,life,s0,s1,c0,c1,a0,a1,g,d,rot,rv,str,mode);
+let LA=null,LN=null,LC=null;   /* LA=加算 / LN=通常 / LC=カラー(絵そのまま) */
+const E=(L,t,x,y,z,vx,vy,vz,life,s0,s1,c0,c1,a0,a1,g,d,rot,rv,str,mode,fin)=>(L==2?LC:L?LN:LA).add(t,x,y,z,vx,vy,vz,life,s0,s1,c0,c1,a0,a1,g,d,rot,rv,str,mode,fin);
+/* EP: 毎フレーム出しっぱなしにする常駐スプライト用。フェードインなしで、60fpsでも30fpsでも同じ濃さに見える */
+const EP=(...a)=>{a[21]=.001;return E(...a)};
 
 /* ---------- キャラ別パレット ---------- */
-const PL=[{c:0xb46bff,h:0xf2dcff},{c:0x3aa6ff,h:0xdaf1ff},{c:0xff8a2b,h:0xffe2b0},{c:0x4ff0e0,h:0xe6fffb},{c:0xff7a1a,h:0xffe27a},{c:0x9fe05a,h:0xfff0a8},{c:0xdfe8ff,h:0xffffff},{c:0x8ae8ff,h:0xffffff},{c:0xff7ab8,h:0xffe3f1},{c:0xb8c8ff,h:0xffffff},{c:0xffd23f,h:0xffffff},{c:0x8ae6ff,h:0xffffff},{c:0xffd45a,h:0xffffff}];
+const PL=[{c:0xb46bff,h:0xf2dcff},{c:0x3aa6ff,h:0xdaf1ff},{c:0xff8a2b,h:0xffe2b0},{c:0x4ff0e0,h:0xe6fffb},{c:0xff7a1a,h:0xffe27a},{c:0x9fe05a,h:0xfff0a8},{c:0xdfe8ff,h:0xffffff},{c:0x8ae8ff,h:0xffffff},{c:0xff7ab8,h:0xffe3f1},{c:0xb8c8ff,h:0xffffff},{c:0xffd23f,h:0xffffff},{c:0x8ae6ff,h:0xffffff},{c:0xffd45a,h:0xffffff},{c:0x5b9bff,h:0xdff0ff},{c:0x37d6c0,h:0xe8fffb}];
 const pal=id=>PL[id]||{c:0xffffff,h:0xffffff},tcol=u=>u&&u.team?0xff6a5a:0x6ac8ff;
 const cs=()=>cam?cam.quaternion:null;
 
@@ -97,11 +167,70 @@ function muzzle(u,a,s){if(!u||u._mf===fr)return;u._mf=fr;const id=u.c.id,p=pal(i
  if(ult)ring(u.x,u.z,.3,2.4,.4,p.c,.7);
  if(id==4||id==2||id==9)return;flash(x,z,p.c,ult?1.4:.7)}
 function bInit(b,u,s,a){const id=u.c.id,p=pal(id);b.vid=id;b.vc=p;b.ta=0;b.tc=tcol(u);b.isS=isU(u,s);
- const m=b.m;b.vk=s.lob?(s.can?'can':'lob'):s.cone?'cone':s.cloud?'cloud':s.blade?'blade':s.star?'star':s.fl?'flame':(id==2||id==9)?'punch':'orb';
- if(b.vk=='orb'||b.vk=='flame'||b.vk=='punch'){m.visible=false}
+ const m=b.m;b.vk=s.orb?'orbit':s.grav?'grav':s.lob?(s.can?'can':'lob'):s.cone?'cone':s.cloud?'cloud':s.blade?'blade':s.star?'star':s.fl?'flame':(id==2||id==9)?'punch':'orb';
+ if(b.vk=='orb'||b.vk=='flame'||b.vk=='punch'||b.vk=='orbit'||b.vk=='grav'){m.visible=false}
  if(b.vk=='punch'){b.pa=a}
  if(b.vk!='flame')muzzle(u,a,s)}
+/* ---------- キラキラ(4方向の星) ---------- */
+function spk(x,y,z,sz,c,life,vx,vy,vz){E(2,CT.spk,x,y,z,vx||0,vy||0,vz||0,life,sz,sz*.15,c,c,1,0,0,1,rnd()*.8-.4,R(-2,2),0,0)}
+/* ---------- コスモ：通常攻撃=惑星3種(輪っか/土星/縞) が回りながら進む / 必殺弾=リング付きブラックホール ---------- */
+function orbitFx(b,dt,L){const x=b.x,z=b.z,y=b.m.position.y,k=Math.max(.5,b.m.scale.x/.2),t=lt;
+ if(b.vk=='orbit'){const pk=(b.pk||0)%3,D=.55*k+.15,S=D*2.13,G=[0x5a5cff,0x42a0ff,0x3a86ff][pk];   /* D=惑星の直径(進むほど大きくなる) */
+  EP(1,TILE.glow,x,y-.45,z+D*.25,0,0,0,L,D*1.7,D*1.7,0x2a0a40,0x2a0a40,.32,.32,0,0,0,0,0,0);                 /* 地面のうすい影 */
+  EP(0,TILE.glow,x,y,z,0,0,0,L,D*2.8,D*2.8,G,G,1,1,0,0,0,0,0,0);                                          /* 青むらさきの外光 */
+  EP(0,TILE.glow,x,y,z,0,0,0,L,D*1.7,D*1.7,0x7ad8ff,0x7ad8ff,.38,.38,0,0,0,0,0,0);
+  EP(2,pk,x,y,z,0,0,0,L,S,S,0xffffff,0xffffff,1,1,0,0,0,0,0,0);                                                  /* 惑星本体 */
+  if(b.ta>.04){b.ta=0;const a=rnd()*TAU,d=D*R(.55,.95);
+   spk(x+Math.cos(a)*d,y+Math.sin(a)*d*.6,z+Math.sin(a)*d*.4,R(.2,.36)*(.7+.3*k),rnd()<.3?0xffe9b8:0xdff8ff,R(.35,.55));
+   E(0,TILE.dot,x+R(-.4,.4),y+R(-.3,.3),z+R(-.4,.4),R(-.3,.3),R(-.2,.4),R(-.3,.3),R(.5,.8),.1,.03,0x7af0ff,0x3a7cff,.9,0,0,.5,0,0,0,0);
+   E(0,TILE.glow,x,y,z,R(-.2,.2),R(-.1,.3),R(-.2,.2),R(.3,.5),D*.9,.05,G,G,.4,0,0,2,0,0,0,0)}}
+ else{
+  EP(0,TILE.glow,x,y,z,0,0,0,L,4.2,4.2,0x5a3cff,0x5a3cff,.6,.6,0,0,0,0,0,0);                                    /* むらさきの後光 */
+  EP(0,TILE.streak,x,y,z,b.vx,0,b.vz,L,.8,.8,0xa05cff,0x4a6cff,.34,.34,0,0,0,0,.17,0);                           /* 進んだ跡のむらさき */
+  EP(2,CT.bhc,x,y,z,0,0,0,L,2.5,2.5,0xffffff,0xffffff,1,1,0,0,-t*6,0,0,0);                                       /* 渦(回転) */
+  EP(2,CT.bhr,x,y,z,0,0,0,L,2.9,2.9,0xffffff,0xffffff,1,1,0,0,Math.sin(t*3.1)*.12,0,0,0);                        /* リング(ゆらゆら) */
+  EP(0,TILE.glow,x,y,z,0,0,0,L,3,3,0x3ad8ff,0x3ad8ff,.16,.16,0,0,0,0,0,0);
+  if(b.ta>.03){b.ta=0;const a=rnd()*TAU,d=R(.5,1.5);
+   E(0,TILE.dot,x+Math.cos(a)*d,y+R(-.4,.4),z+Math.sin(a)*d,-b.vx*.1,R(-.1,.25),-b.vz*.1,R(.5,.85),R(.1,.2),.03,0x9ffaff,0x3a9cff,1,0,0,0,0,0,0,0);
+   if(rnd()<.35)spk(x+Math.cos(a)*d,y+R(-.3,.3),z+Math.sin(a)*d,R(.16,.28),0xbff8ff,R(.3,.5),-b.vx*.08,0,-b.vz*.08)}}}
+/* ---------- コスモ：グラビティエリア = うずまく渦(1枚のシェーダ板) ---------- */
+const VM=new Set();let vgeo=null;
+const VVS=`varying vec2 vP;void main(){vP=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`;
+const VFS=`uniform float uT;uniform float uA;varying vec2 vP;
+float hs(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+void main(){vec2 p=vP;float d=length(p);if(d>1.5)discard;float a=atan(p.y,p.x);
+ float ph=a*2.+d*5.2-uT*1.5;float arm=.5+.5*sin(ph);arm*=arm;
+ float arm2=.5+.5*sin(a*3.-d*7.+uT*.9+1.7);arm2*=arm2;
+ float cz=smoothstep(0.,.3,d);arm=mix(.35,arm,cz);arm2=mix(.35,arm2,cz);
+ float fl=smoothstep(0.,.9,d);
+ vec3 col=vec3(.02,.025,.1);
+ col+=vec3(.1,.24,.66)*arm*(.3+.9*fl);
+ col+=vec3(.46,.2,.86)*arm2*(.16+.24*(1.-fl));
+ col+=vec3(.16,.72,1.)*pow(arm,4.)*.55*fl;
+ col+=vec3(.25,.55,1.)*exp(-pow((d-.55)/.012,2.))*.3;
+ #ifndef LOW
+ vec2 g=floor(p*34.);vec2 fc=fract(p*34.)-.5+(vec2(hs(g+3.1),hs(g+9.7))-.5)*.5;float hh=hs(g);
+ col+=vec3(.75,.92,1.)*smoothstep(.15,0.,length(fc))*step(.93,hh)*(.5+.5*sin(uT*3.+hh*60.))*smoothstep(.06,.3,d);
+ #endif
+ col*=mix(.2,1.,smoothstep(.04,.42,d));
+ float inn=smoothstep(1.,.962,d);
+ float k=.5+.5*cos(a+.9-uT*.35);vec3 rc=mix(vec3(.88,1.,1.),vec3(.8,.58,1.),pow(k,1.5));
+ float rim=exp(-pow((d-.94)/.042,2.)),r2=exp(-pow((d-.855)/.022,2.))*.5,ha=exp(-pow((d-.96)/.17,2.));
+ vec2 fq=vec2(abs(p.x)-.97,p.y);float L1=abs(fq.x)/.5+abs(fq.y)/.085;
+ float fs=pow(max(0.,1.-L1),1.4)*1.1+exp(-L1*2.6)*.22;fs*=.85+.15*sin(uT*4.);
+ vec3 C=col*inn*.92+rc*rim*1.1+rc*r2*.55+vec3(.3,.55,1.)*ha*.36+vec3(.85,1.,1.)*fs;
+ float A=clamp(inn*.92+rim+r2*.5+fs*.8,0.,1.);
+ gl_FragColor=vec4(C*uA,A*uA);}`;
+function vortex(){const m=new T.Mesh(vgeo||(vgeo=new T.PlaneGeometry(3,3)),new T.ShaderMaterial({uniforms:{uT:{value:0},uA:{value:0}},vertexShader:VVS,fragmentShader:(lowEnd?'#define LOW\n':'')+VFS,transparent:true,depthWrite:false,premultipliedAlpha:true,side:T.DoubleSide}));
+ m.rotation.x=-PI/2;m.renderOrder=-4;m.frustumCulled=false;VM.add(m);gs.add(m);return m}
+function magTick(q,dt){const x=q.x,z=q.z,r=q.r,age=q.t0-q.t,bn=Math.min(1,age*2.6+.05),ed=1-Math.pow(1-bn,3),f=ed*Math.min(1,q.t*2),L=dt*1.7;
+ if(!q.fx){q.fx=vortex();q.fx.position.set(x,.05,z)}
+ const m=q.fx,sc=r*(.3+.7*ed);m.scale.set(sc,sc,1);m.material.uniforms.uT.value=lt+q.x*.7;m.material.uniforms.uA.value=f;
+ if(rnd()<dt*34*f){const a=rnd()*TAU,rr=r*R(.55,.95),sp=rr*1.1,c=rnd()<.5?0x7af0ff:0xc6a0ff;E(0,TILE.dot,x+Math.cos(a)*rr,.12,z-Math.sin(a)*rr,-Math.sin(a)*sp-Math.cos(a)*rr*.5,R(.1,.4),-Math.cos(a)*sp+Math.sin(a)*rr*.5,R(.6,.9),.13,.02,c,c,.9,0,0,0,0,0,0,0)}
+ if(rnd()<dt*9*f){const a=rnd()*TAU,rr=r*R(.2,.92);spk(x+Math.cos(a)*rr,R(.2,.9),z-Math.sin(a)*rr,R(.3,.55),rnd()<.5?0xffffff:0x9be8ff,R(.4,.7),0,R(.2,.6),0)}}
+function magEnd(q){if(q.fx){gs.remove(q.fx);VM.delete(q.fx);q.fx.material.dispose();q.fx=null}ring(q.x,q.z,q.r*.5,q.r*1.2,.4,0x6ab4ff,.7);burst(q.x,.4,q.z,0x8ad0ff,10)}
 function bTick(b,dt){const p=b.vc;if(!p)return;const x=b.x,z=b.z,y=b.m.position.y,sc=b.m.scale.x,vk=b.vk,c=p.c,hc=p.h,id=b.vid,sp=Math.hypot(b.vx,b.vz),dx=b.vx/(sp||1),dz=b.vz/(sp||1);b.ta+=dt;const L=dt*1.7;
+ if(vk=='orbit'||vk=='grav'){orbitFx(b,dt,L);return}
  if(vk=='orb'){const k=Math.max(.12,sc/.2),pr=b.p?1:0;
   E(0,TILE.glow,x,y,z,0,0,0,L,.9*k*2.3,.9*k*2.3,c,c,.55,.55,0,0,0,0,0,0);
   E(0,TILE.glow,x,y,z,0,0,0,L,.9*k*4.4,.9*k*4.4,b.tc,b.tc,.16,.16,0,0,0,0,0,0);
@@ -132,6 +261,8 @@ function bTick(b,dt){const p=b.vc;if(!p)return;const x=b.x,z=b.z,y=b.m.position.
   if(b.ta>.03){b.ta=0;E(0,TILE.snow,x,y,z,R(-.6,.6),R(-.2,.6),R(-.6,.6),.55,.28,.1,0xffffff,0x9be8ff,.9,0,0,1.5,rnd()*TAU,R(-4,4),0,0);E(1,TILE.smoke,x,y,z,R(-.3,.3),R(.1,.4),R(-.3,.3),.6,.35,.9,0xd8f6ff,0x9ad8ff,.28,0,0,1.5,rnd()*TAU,1,0,0)}}
  else if(vk=='cloud'){E(0,TILE.glow,x,y,z,0,0,0,L,1.5,1.5,0xfff2d0,0xffd23f,.38,0,0,0,0,0,0,0);
   if(b.ta>.03){b.ta=0;E(0,TILE.star,x,y,z,R(-.8,.8),R(0,1),R(-.8,.8),.5,.22,.04,0xffffff,0xffd23f,.9,0,0,2,rnd()*TAU,R(-5,5),0,0);E(1,TILE.smoke,x-dx*.3,y,z-dz*.3,R(-.3,.3),R(.1,.4),R(-.3,.3),.6,.5,1.1,0xffffff,0xf0e8ff,.35,0,0,1.5,rnd()*TAU,1,0,0)}}
+ else if(vk=='silk'){E(0,TILE.glow,x,y,z,0,0,0,L,1.5,1.5,0xfff2c0,0xffd23f,.45,0,0,0,0,0,0,0);
+  if(b.ta>.03){b.ta=0;E(0,TILE.star,x,y,z,R(-.8,.8),R(0,1),R(-.8,.8),.5,.2,.04,0xffffff,0xffd23f,.9,0,0,2,rnd()*TAU,R(-5,5),0,0);E(1,TILE.smoke,x-dx*.3,y,z-dz*.3,R(-.3,.3),R(.1,.4),R(-.3,.3),.6,.4,.9,0xf6f0e0,0xd8d0e8,.3,0,0,1.5,rnd()*TAU,1,0,0)}}
  else if(vk=='lob'||vk=='can'){const can=vk=='can',big=b.big;
   E(0,TILE.glow,x,y,z,0,0,0,L,can?1.6:(big?2.2:1.2),can?1.6:(big?2.2:1.2),can?0x6adfff:0xff9a30,can?0x6adfff:0xff6010,.35,0,0,0,0,0,0,0);
   if(b.ta>.03){b.ta=0;if(can){E(0,TILE.snow,x,y,z,R(-.5,.5),R(-.2,.4),R(-.5,.5),.6,.3,.1,0xffffff,0x8ae8ff,.9,0,0,1.5,rnd()*TAU,R(-4,4),0,0)}
@@ -140,6 +271,7 @@ function bHit(b,e,heal){if(b.vk=='flame'){for(let i=0;i<N(2);i++)E(0,TILE.flame,
  E(0,TILE.flare,x,1,z,0,0,0,.16,1.6,.5,0xffffff,c,1,0,0,0,rnd()*TAU,0,0,0);
  E(0,TILE.glow,x,1,z,0,0,0,.2,1.2,2.4,c,c,.7,0,0,0,0,0,0,0);
  sparks(x,1,z,heal?0x6dff7a:p.h,b.vk=='punch'?12:7,7,5,.07);burst(x,1,z,c,b.vk=='punch'?8:5);
+ if(b.vk=='orbit')for(let i=0,n=N(4);i<n;i++)spk(x+R(-.3,.3),R(.7,1.3),z+R(-.3,.3),R(.3,.5),0xdff8ff,.4,R(-2,2),R(1,3),R(-2,2));
  if(heal){for(let i=0;i<N(4);i++)E(0,TILE.cross,x+R(-.4,.4),.6,z+R(-.4,.4),0,R(1.5,3),0,.7,.22,.08,0xc8ffd0,0x40ff70,1,0,0,1,0,0,0,0)}
  if(b.vk=='punch'){ring(x,z,.2,1.8,.3,c,.8);E(0,TILE.rays,x,1,z,0,0,0,.22,1,3.2,0xffffff,c,.9,0,0,0,rnd()*TAU,0,0,0)}
  if(id==7||b.vk=='cone')for(let i=0;i<N(6);i++)E(0,TILE.shard,x,1,z,R(-3,3),R(1,4),R(-3,3),.5,.2,.04,0xffffff,0x7ad8ff,1,0,10,1,rnd()*TAU,R(-6,6),0,0);
@@ -279,9 +411,24 @@ function tfTick(u,dt){u._tt=(u._tt||0)-dt;if(u._tt>0)return;u._tt=.06;const x=u.
  E(0,TILE.glow,x,.35,z,0,0,0,.14,1.6,1.6,GD,GD,.22,.22,0,0,0,0,0,0)}
 function tfEnd(u){const x=u.x,z=u.z;ring(x,z,.2,2.2,.45,GD,.8);E(0,TILE.flare,x,.9,z,0,0,0,.2,1.5,.4,0xffffff,GD,1,0,0,0,0,0,0,0);
  for(let i=0,n=N(14);i<n;i++){const aa=rnd()*TAU;E(0,TILE.star,x,R(.4,1.5),z,Math.cos(aa)*R(.5,2),R(.5,2),Math.sin(aa)*R(.5,2),R(.5,.9),.26,.03,0xffffff,GD,.9,0,5,1,rnd()*TAU,R(-4,4),0,0)}}
-function reset(){if(LA){LA.clear();LN.clear()}if(light)light.userData.i=0}
-function update(dt){fr++;lt+=dt;if(!LA)return;LA.update(dt);LN.update(dt);if(SHM)SHM.uniforms.t.value=lt;
+
+/* ---------- チャーリー：ヨーヨー = 青い渦の円盤(羽根が高速回転) + 水色の糸 + 残像 + キラキラ ---------- */
+function yoyoTick(y,dt){const o=y.o,x=y.x,z=y.z,Y=.92,L=dt*1.7,S=1.62,t=lt,G=y.G||(y.G=[]);
+ y.ga=(y.ga||0)+dt;if(y.ga>.04){y.ga=0;G.unshift([x,z,t]);if(G.length>4)G.pop()}
+ for(let i=0;i<G.length;i++){const g=G[i],al=.46*Math.pow(.6,i),sz=S*(1.08+i*.07);                     /* 残像：うしろほど大きくて薄い */
+  EP(2,CT.ypl,g[0],Y,g[1],0,0,0,L,sz,sz,0x6c8cff,0x6c8cff,al,al,0,0,0,0,0,0);
+  EP(2,CT.ybl,g[0],Y,g[1],0,0,0,L,sz*.92,sz*.92,0x8c98ff,0x8c98ff,al,al,0,0,-g[2]*16,0,0,0)}
+ EP(0,TILE.glow,x,Y,z,0,0,0,L,S*1.6,S*1.6,0x2f7cff,0x2f7cff,.62,.62,0,0,0,0,0,0);
+ EP(2,CT.ypl,x,Y,z,0,0,0,L,S,S,0xffffff,0xffffff,1,1,0,0,0,0,0,0);
+ EP(2,CT.ybl,x,Y,z,0,0,0,L,S,S,0xffffff,0xffffff,1,1,0,0,-t*17,0,0,0);
+ EP(0,TILE.glow,x,Y,z,0,0,0,L,.5,.5,0xff5cff,0xff5cff,.55,.55,0,0,0,0,0,0);
+ const dx=x-o.x,dz=z-o.z;EP(0,TILE.streak,o.x,Y,o.z,dx,0,dz,L,.26,.26,0x38d4ff,0x38d4ff,.42,.42,0,0,0,0,0,1);   /* 糸のにじみ */
+ if(rnd()<dt*24){const f=R(.1,1);spk(o.x+dx*f+R(-.5,.5),R(.7,1.4),o.z+dz*f+R(-.5,.5),R(.18,.32),rnd()<.7?0xdff8ff:0x9be8ff,R(.3,.5))}}
+function yoyoTurn(y,wall){const x=y.x,z=y.z;E(0,TILE.flare,x,.92,z,0,0,0,.18,1.7,.5,0xffffff,0x4ad8ff,1,0,0,0,rnd()*TAU,0,0,0);ring(x,z,.2,1.4,.3,wall?0xffffff:0x6adfff,.85);
+ for(let i=0,n=N(6);i<n;i++){const a=rnd()*TAU,s=R(2,5);spk(x,.92,z,R(.3,.5),0xdff8ff,R(.35,.55),Math.cos(a)*s,R(.5,2),Math.sin(a)*s)}burst(x,.92,z,0x4ad8ff,6);flash(x,z,0x4ac8ff,1)}
+function reset(){if(LA){LA.clear();LN.clear();LC.clear()}VM.forEach(m=>{gs.remove(m);m.material.dispose()});VM.clear();if(light)light.userData.i=0}
+function update(dt){fr++;lt+=dt;if(!LA)return;LA.update(dt);LN.update(dt);LC.update(dt);if(SHM)SHM.uniforms.t.value=lt;
  if(light){let i=light.userData.i||0;light.intensity=i*.45*(lowEnd?.7:1);light.userData.i=Math.max(0,i-dt*9)}}
-function init(scene,camera){gs=scene;cam=camera;const t=atlas();LA=new Layer(Math.round(2600*Q),true,t,31);LN=new Layer(Math.round(900*Q),false,t,30);gs.add(LN.mesh,LA.mesh);
+function init(scene,camera){gs=scene;cam=camera;const t=atlas();LA=new Layer(Math.round(2600*Q),true,t,31);LN=new Layer(Math.round(900*Q),false,t,30);LC=new Layer(Math.round(620*Q),false,catlas(),32,1);gs.add(LN.mesh,LA.mesh,LC.mesh);
  light=new T.PointLight(0xffa050,0,11,2);light.position.set(0,1.6,0);light.userData.i=0;gs.add(light)}
-return{init,update,reset,burst,sparks,flash,ring,muzzle,bInit,bTick,bHit,bEnd,explode,nova,charge,bolt,zapHit,leapStart,leapTick,buff,auraTick,shieldMat,zInit,zTick,oilSpray,dashStart,slash,slashHit,tfStart,tfTick,tfEnd,TILE}})();
+return{init,update,reset,burst,sparks,flash,ring,muzzle,bInit,bTick,bHit,bEnd,explode,nova,charge,bolt,zapHit,leapStart,leapTick,buff,auraTick,shieldMat,zInit,zTick,magTick,magEnd,yoyoTick,yoyoTurn,oilSpray,dashStart,slash,slashHit,tfStart,tfTick,tfEnd,TILE}})();

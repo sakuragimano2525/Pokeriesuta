@@ -3,6 +3,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <title>ポケスタ</title>
 <link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ポケスタ">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#1a1a1a">
 <style>
 html{background:#140b24}
 html.wrap,html.wrap body{margin:0;height:100%;background:#140b24;overflow:hidden}
@@ -97,6 +105,7 @@ html.wrap #cv{position:fixed;inset:0;z-index:5;display:none;align-items:center;j
  <div id="mrs" class="tx"></div>
  <button id="mri" aria-label="説明">i</button>
  <button id="mrm" hidden aria-label="モード・マップ"><span class="mrmi"></span><span class="mrmt"><b class="tx"></b><small class="tx"></small></span><svg class="mrmc" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+ <button id="mrc" hidden aria-label="キャラ変更"><span class="mrci"></span><span class="mrct"><b class="tx">キャラ変更</b><small class="tx"></small></span></button>
  <div id="mrpn"><div id="mra" class="mrrow"></div><div id="mrb2" class="mrrow"></div></div>
  <button id="mrg" class="tx" hidden>準備完了</button>
  <div id="mrb3" class="tx" hidden></div>
@@ -106,7 +115,7 @@ html.wrap #cv{position:fixed;inset:0;z-index:5;display:none;align-items:center;j
 <div id="mrt" class="tx"></div>
 <div id="hud" class="ov" hidden>
  <div id="top"><div class="s"><div class="hx"><b id="gb">0</b></div><div class="bar" id="bb"></div></div><div id="clock">3:00</div><div class="s r"><div class="hx r"><b id="gr">0</b></div><div class="bar r" id="br"></div></div></div>
- <div id="cdb"></div><div id="msg"></div><div id="zl"></div><div id="joy"><i></i></div>
+ <div id="kfL" class="kfc"></div><div id="kfR" class="kfc r"></div><div id="cdb"></div><div id="msg"></div><div id="zl"></div><div id="joy"><i></i></div>
  <div id="sup" class="btn"><b style="font-size:32px">💀</b></div>
  <div id="atk" class="btn"><b style="font-size:48px;opacity:.5">⌖</b><div id="ammo" hidden><i></i><i></i><i></i></div></div>
 </div>
@@ -126,7 +135,7 @@ html.wrap #cv{position:fixed;inset:0;z-index:5;display:none;align-items:center;j
 
  /* ===== ゲームモード（旧 game.html） ===== */
  if(!GF.wrap){
-  (function(){var h=document.documentElement;['ui1','ui2','ui3','ui4','ui5','ui6','setting','nocki','gouda','banner','banner2','banner3'].forEach(function(k){var i=new Image();i.onload=function(){h.classList.add('has-'+k)};i.src=k+'.png'})})();
+  (function(){var h=document.documentElement;['ui1','ui2','ui3','ui4','ui5','ui6','setting','nocki','gouda','sen','banner','banner2','banner3'].forEach(function(k){var i=new Image();i.onload=function(){h.classList.add('has-'+k)};i.src=k+'.png'})})();
   var tpl=document.getElementById('game-markup'),html=tpl.textContent;tpl.parentNode.removeChild(tpl);
   /* 裏で先読みされるフレーム(bg=1)は動画を自動再生・事前読み込みしない(複数マップ分の動画デコードで重くなるのを防ぐ)。手前に出た時に script.js が再生する */
   if(/[?&]bg=1/.test(Q))html=html.replace(' autoplay','').replace('preload="auto"','preload="none"');
@@ -181,8 +190,11 @@ html.wrap #cv{position:fixed;inset:0;z-index:5;display:none;align-items:center;j
  /* 全マップの一覧(maps.js)。先読みの順番は「別モードのマップ → 同じモードの他のマップ」 */
  var MP=[],MM={};
  (window.MAPS||[]).forEach(function(m){if(m&&okId(m.id)){MP.push(m.id);MM[m.id]=m.mode}});
- ['gem','ko','hs'].forEach(function(k){if(MP.indexOf(k)<0){MP.push(k);MM[k]=k}});
- if(MP.indexOf(first)<0){MP.push(first);MM[first]=first}
+ ['gem','ko','hs'].forEach(function(k){if((window.MAPS_DELETED||[]).indexOf(k)<0&&MP.indexOf(k)<0){MP.push(k);MM[k]=k}});
+ /* 削除されたマップが前回の選択だった時は、残っている先頭のマップを開く */
+ MP=MP.filter(function(k){return(window.MAPS_DELETED||[]).indexOf(k)<0});
+ if(MP.indexOf(first)<0){first=MP[0]||'gem';if(!MP.length){MP.push(first);MM[first]=first}}
+ cur=first;
  var ORDER=MP.filter(function(k){return k!==first}).sort(function(a,b){return (MM[a]===MM[first])-(MM[b]===MM[first])});
  var loading=0,nT=0,mt0=null;   /* mt0=メニューBGMが鳴り始めた時刻(ms)。切替時に「何秒目か」を新しいマップへ渡して曲を続ける */
  function url(m,bg){return BASE+'?map='+m+(bg?'&bg=1':'')+(rest?'&'+rest:'')}

@@ -1,9 +1,9 @@
 /* ============================================================
    マップ選択画面（ホームのイベント枠をタップ → ブロスタ風のカード一覧）
    ・モードごとにカードが並ぶ。カードのヘッダ＝モードの色・アイコン・モード名・マップ名、下の絵＝バナー
-       エメラルドハント … 紫 / アイコン=ui1.png(無ければ描いたマーク) / 洞窟マップ → banner.png
-       ノックアウト     … オレンジ / アイコン=nocki.png(無ければ描いたマーク) / 砂漠マップ → banner2.png
-       強奪(ヘイスト)  … ピンク / アイコン=gouda.png(無ければ描いたマーク) / お菓子マップ → banner3.png
+       モードの色・アイコン：エメラルドハント=紫 ui1.png / ノックアウト=オレンジ nocki.png / 強奪=ピンク gouda.png / 殲滅=ピンク sen.png(無ければ描いたマーク)
+       殲滅(新) … ピンク(本家の色) / アイコン=sen.png(無ければ描いたドクロ) ← 先に10キルしたチームの勝ち
+       バナーは「マップのテーマ」で決まる(モードは関係なし)：洞窟 → banner.png / 荒野(砂漠) → banner2.png / お菓子 → banner3.png
      画像が同じフォルダに無いときは、描いたマークとグラデーションで代用する
    ・カードをタップ → そのマップを選んで読み込み直す(マップは起動時に組み立てるため)
    ・カード右上の i → マップ全体の簡易マップ(地形・出撃位置・凡例)
@@ -24,13 +24,21 @@
       rule: '相手チームを全滅させたらそのラウンドの勝ち。やられたら、そのラウンドが終わるまで復活できない。3ラウンドのうち先に2ラウンド取ったチームの勝ち。時間がたつと毒ガスが迫ってくる。内側の壁は、壁を壊せる攻撃で壊れる。',
       maps: [{ id: 'ko', name: 'ゴールドアームの渓谷', bg: 'desert' }] },
     { id: 'hs', name: '強奪', col: '#e83fa0', dark: '#9c1a6c',
-      rule: '相手チームの金庫(HP 80000)を先に壊したチームの勝ち。制限時間内に壊せなければ、金庫のHPが多く残っているチームの勝ち。やられても少しすると復活できるので、自分の金庫も守ろう。内側のクッキーの壁は、壁を壊せる攻撃で壊れる。',
-      maps: [{ id: 'hs', name: 'お菓子の金庫室', bg: 'candy' }] }
+      rule: '相手チームの金庫(HP 40000)を先に壊したチームの勝ち。制限時間内に壊せなければ、金庫のHPが多く残っているチームの勝ち。やられても少しすると復活できるので、自分の金庫も守ろう。内側のクッキーの壁は、壁を壊せる攻撃で壊れる。',
+      maps: [{ id: 'hs', name: 'お菓子の金庫室', bg: 'candy' }] },
+    { id: 'wo', name: '殲滅', col: '#f723ae', dark: '#b1157f',
+      rule: '先に相手チームを10回キルしたチームの勝ち。制限時間は3分で、時間切れのときはキルが多いチームの勝ち。同点ならサドンデス(次にキルしたチームの勝ち)。やられても少しすると復活できる。内側のクッキーの壁は、壁を壊せる攻撃で壊れる。',
+      maps: [] }   /* 殲滅のマップは maps.js の mode:"wo" のマップが自動で並ぶ */
   ];
   /* マップメーカーで作った maps.js のマップを、モードごとのカード一覧に足す */
   /* マップのテーマ(見た目)：maps.js の "theme"('cave'=洞窟 / 'desert'=砂漠 / 'candy'=お菓子)。無ければモードのもとのテーマ。ルール(mode)とは別々に選べる */
   const themeOf = m => (m.theme === 'cave' || m.theme === 'desert' || m.theme === 'candy') ? m.theme : m.mode === 'ko' ? 'desert' : m.mode === 'hs' ? 'candy' : 'cave';
+  /* バナーはモードではなく「マップのテーマ」で決める(洞窟=banner.png / 荒野=banner2.png / お菓子=banner3.png)。
+     最初から入っているマップも、maps.js の theme に合わせて変わる(例：エメラルドハントでもテーマがお菓子なら banner3.png) */
+  MODES.forEach(md => md.maps.forEach(mp => { const m = (window.MAPS || []).find(x => x.id === mp.id); if (m) mp.bg = themeOf(m); }));
   (window.MAPS || []).forEach(m => { if (m.builtin) return; const md = MODES.find(x => x.id === m.mode); if (md) md.maps.push({ id: m.id, name: String(m.name).replace(/[<>&"]/g, ''), bg: themeOf(m) }); });
+  /* マップメーカーで削除した既存マップは一覧に出さない */
+  MODES.forEach(md => { md.maps = md.maps.filter(mp => !(window.MAPS_DELETED || []).includes(mp.id)); });
   const ALL = [];
   MODES.forEach(m => m.maps.forEach(mp => ALL.push({ mode: m, map: mp })));
   const cur = () => ALL.find(e => e.map.id === MAPID) || ALL[0];
@@ -52,13 +60,16 @@
   const hsSVG = (() => {   /* gouda.png が無い時の強奪アイコン：金庫 */
     return `<svg viewBox="0 0 64 64" aria-hidden="true"><g stroke="#1b0a33" stroke-width="2.6" stroke-linejoin="round"><rect x="9" y="8" width="46" height="46" rx="7" fill="#5f9be6"/><rect x="15" y="14" width="34" height="34" rx="4" fill="#3d72cc"/><rect x="14" y="54" width="8" height="5" fill="#2a4f96"/><rect x="42" y="54" width="8" height="5" fill="#2a4f96"/><circle cx="32" cy="31" r="10" fill="#ffc53a"/><circle cx="32" cy="31" r="4.5" fill="#ffe27a"/></g><path d="M32 31V22M32 31h8" stroke="#1b0a33" stroke-width="2.4" stroke-linecap="round"/></svg>`;
   })();
-  const iconHTML = id => `<span class="mi ${id}">${id === 'ko' ? koSVG : id === 'hs' ? hsSVG : gemSVG}</span>`;
+  const woSVG = (() => {   /* sen.png が無い時の殲滅アイコン：ドクロ */
+    return `<svg viewBox="0 0 64 64" aria-hidden="true"><g stroke="#1b0a33" stroke-width="2.6" stroke-linejoin="round"><path d="M32 5C18 5 8 14.5 8 28c0 8.5 4.5 14 10 17v7c0 2.5 1.8 4.5 4.5 4.5h19c2.7 0 4.5-2 4.5-4.5v-7c5.500-3 10-8.500 10-17C56 14.500 46 5 32 5Z" fill="#fff"/><path d="M13 25l13 6.500-13 3.500Z M51 25l-13 6.500 13 3.500Z" fill="#1b0a33"/><path d="M32 37l-4.500 8h9Z" fill="#f723ae"/></g><path d="M25 52v7M32 52v7M39 52v7" stroke="#1b0a33" stroke-width="2.4" stroke-linecap="round"/></svg>`;
+  })();
+  const iconHTML = id => `<span class="mi ${id}">${id === 'ko' ? koSVG : id === 'hs' ? hsSVG : id === 'wo' ? woSVG : gemSVG}</span>`;
 
   /* ---------- ホームのイベント枠 ---------- */
   function applyHome() {
     const c = cur();
     HTML.classList.toggle('ko-sel', c.mode.id !== 'gem');   /* ジェム以外(ノックアウト・強奪)の時は、ホームの枠のジェムの絵をモードのアイコンに差し替える */
-    const k = $('#hmko'); if (k) { k.className = 'mi ' + (c.mode.id === 'hs' ? 'hs' : 'ko'); k.innerHTML = c.mode.id === 'hs' ? hsSVG : koSVG; }
+    const k = $('#hmko'); if (k) { k.className = 'mi ' + (c.mode.id === 'hs' ? 'hs' : c.mode.id === 'wo' ? 'wo' : 'ko'); k.innerHTML = c.mode.id === 'hs' ? hsSVG : c.mode.id === 'wo' ? woSVG : koSVG; }
     const n = $('#hmn'), m = $('#hmm');
     if (n) n.textContent = c.mode.name;
     if (m) m.textContent = c.map.name;
@@ -69,7 +80,7 @@
   function build() {
     if (built) return; built = true;
     const L = $('#msl'), N = $('#msn');
-    MODES.forEach(mode => {
+    MODES.filter(m => m.maps.length).forEach(mode => {
       const g = document.createElement('div'); g.className = 'mg'; g.dataset.mode = mode.id;
       mode.maps.forEach(map => {
         const d = document.createElement('div');
@@ -114,8 +125,6 @@
   function open() {
     build();
     const L = $('#msl');
-    /* 強奪はマルチプレイ未対応：ルームのマップ選びの時は出さない */
-    document.querySelectorAll('#ms [data-mode="hs"]').forEach(el => { el.style.display = roomMode !== null ? 'none' : ''; });
     L.querySelectorAll('.mc').forEach(c => {
       const on = c.dataset.map === curId();
       c.classList.toggle('on', on);
@@ -151,8 +160,8 @@
     ko: { bg: '#f4a775', F: '#c98a4b', W: '#d0613f', '~': '#2fa3f0', b: '#f1a31a', C: '#e0963a', B: '#8f5a2c', c: '#3fa860', S: '#4f86d8' },
     hs: { bg: '#3f8791', W: '#f7a31f', S: '#4f86d8', b: '#e0307f', L: '#2f8cff', M: '#ff9fc8', P: '#e0307f', Y: '#e0123a' }
   };
-  const NAMES = { '#': 'がけ', R: '岩', K: 'クリスタル', C: '木箱', B: 'たる', W: '壁(壊せる攻撃で壊れる)', F: '柵', '~': '水', b: 'ブッシュ', c: 'サボテン', S: '金庫(HP 80000)', L: 'ロリポップ', M: 'マシュマロ', P: 'ロープ', Y: 'さくらんぼ' };
-  const NAMES_HS = { W: 'クッキーの壁(壊せる攻撃で壊れる)', L: 'ロリポップ(通れないが弾は通る)', M: 'マシュマロ(通れないが弾は通る)', P: 'キャンディロープ(通れないが弾は通る)', Y: 'さくらんぼ(通れないが弾は通る)', S: '金庫(HP 80000)', b: 'ブッシュ' };
+  const NAMES = { '#': 'がけ', R: '岩', K: 'クリスタル', C: '木箱', B: 'たる', W: '壁(壊せる攻撃で壊れる)', F: '柵', '~': '水', b: 'ブッシュ', c: 'サボテン', S: '金庫(HP 40000)', L: 'ロリポップ', M: 'マシュマロ', P: 'ロープ', Y: 'さくらんぼ' };
+  const NAMES_HS = { W: 'クッキーの壁(壊せる攻撃で壊れる)', L: 'ロリポップ(通れないが弾は通る)', M: 'マシュマロ(通れないが弾は通る)', P: 'キャンディロープ(通れないが弾は通る)', Y: 'さくらんぼ(通れないが弾は通る)', S: '金庫(HP 40000)', b: 'ブッシュ' };
   const SPAWN = { gem: { b: 30.5, t: 2.5 }, ko: { b: 33.5, t: 1.5 }, hs: { b: 32.25, t: 0.75 } };   /* キー: gem=洞窟 / ko=砂漠 / hs=お菓子 のテーマ */
   const PK = { cave: 'gem', desert: 'ko', candy: 'hs' };   /* テーマ → パレット・出撃位置のキー */
   const SPX = [8.5, 10.5, 12.5];
@@ -240,6 +249,6 @@
     open, info,
     entry: id => ALL.find(e => e.map.id === id) || null,
     icon: iconHTML,
-    openFor(id) { const r = id || MAPID; roomMode = r === 'hs' ? 'gem' : r; setView('maps'); }
+    openFor(id) { const r = id || MAPID; roomMode = r; setView('maps'); }
   };
 })();

@@ -208,6 +208,12 @@
     // リーダーだけ。リーダー以外の全員が「準備完了」のときに開始できる
     N.start = async function () {
       let msg = 'fail';
+      // 前の試合のイベント・状態・ジェムの取り合いが残っていると次の試合で再生されてしまうので、開始できる状態なら先に掃除する
+      const L0 = N.lobby;
+      if (N.rid && L0 && L0.state === 'lobby' && L0.players && live(L0.players).every(k => k === pid || L0.players[k].ready)) {
+        const base = 'rooms/' + N.rid;
+        try { await Promise.all([ref(base + '/st').remove(), ref(base + '/ev').remove(), ref(base + '/gm').remove()]); } catch (e) {}
+      }
       const res = await lobbyTx(cur => {
         if (cur.state !== 'lobby') { msg = 'started'; return; }
         const ps = cur.players;
@@ -276,6 +282,42 @@
         .then(r => !!r.committed).catch(() => true);
     };
     N.gameT0 = () => gameT0;
+
+    /* ---------- 3.5 試合が終わったあと：ルームを抜けずにロビーへ戻る ----------
+       最初に戻った人が state を 'lobby' に戻す(全員の「準備完了」は外れる)。まだ結果画面にいる人はそのまま待たれる。
+       ルームには残るので、また同じメンバーで「開始」できる */
+    N.backToLobby = async function () {
+      clearInterval(staleTimer); staleTimer = null;
+      const base = 'rooms/' + N.rid;
+      if (gameRefs) {
+        try { gameRefs.st.child(pid).remove(); } catch (e) {}
+        try { gameRefs.st.off(); gameRefs.ev.off(); gameRefs.gm.off(); } catch (e) {}
+        gameRefs = null;
+      }
+      if (!N.rid || !lobbyRef) return false;
+      const myT0 = gameT0;
+      let did = false;
+      const res = await lobbyTx(cur => {
+        did = false;
+        const me = cur.players[pid];
+        delete me.lost; me.ready = false;
+        if (cur.state === 'playing' && cur.game && cur.game.t0 === myT0) {
+          cur.state = 'lobby'; delete cur.game; did = true;
+          keys(cur.players).forEach(k => { cur.players[k].ready = false; });
+        }
+        return cur;
+      });
+      if (res.committed && did) {
+        ref(base + '/ev').remove().catch(() => {});
+        ref(base + '/gm').remove().catch(() => {});
+        // 試合中は外してあった「入れるルーム」の目印を戻す(空きがあれば、また誰かが入ってこられる)
+        const after = res.snapshot ? res.snapshot.val() : null;
+        if (after && after.players && keys(after.players).length < MAXP) {
+          ref('open').transaction(c => (c && c.room) ? undefined : { room: N.rid, ts: N.now() }, undefined, false).catch(() => {});
+        }
+      }
+      return !!res.committed;
+    };
 
     /* ---------- 4. 退出 ---------- */
     N.leave = async function (silent) {

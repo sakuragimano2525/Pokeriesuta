@@ -1,12 +1,8 @@
 /* =====================================================================
-   bot-ai.js ─ ボットAI（内部レベル Lv1〜Lv3）
+   bot-ai.js ─ ボットAI
    script.js の ai(u,dt) から呼ばれます（このファイルが無い時は script.js の古いAIが動きます）。
 
-   ■ レベルは「ボットごとに 1〜3 をランダム」に決まります（試合中は固定）。
-       Lv1 … ちょっと下手。今までに近い動き：壁に向かってまっすぐ進んで引っかかる／壁越しでも撃つ／
-             エイムが甘い／ウルトは溜まったらすぐ使う。ただしブッシュの中の敵は見えません（ズルしない）。
-       Lv2 … ふつう。壁を避けて回り込む／壁越しには撃たない／少し先を読んで撃つ／体力が減ったら下がる。
-       Lv3 … 上手い。
+   ■ ボットは全員同じ強さ(旧Lv3)です。
              ・ブッシュに隠れた敵は「見えていない」扱い。見失った場所を覚えて探す
              ・怪しいブッシュに偵察射撃（弾が満タンで余っている時）
              ・壁に隠れて、弾が溜まったら顔を出して撃つ（ヒット＆アウェイ）
@@ -14,19 +10,22 @@
              ・近距離キャラはブッシュで待ち伏せ
              ・投げ物（爆弾）や飛んでくる弾を避ける
              ・ウルトは「倒せる」「2人以上」「ピンチ」などの場面まで温存（溜めっぱなしも防止）
-   ■ 【壁詰まり対策・全レベル共通】（Lv1 も壁にまっすぐ突っ込まなくなりました）
+   ■ 【壁詰まり対策】
        ・移動はすべて経路探索(A*)で、壁・木箱・川・柵を避けて回り込みます。目的地が壁の中なら歩ける場所にずらします。
        ・届かない目的地は「行ける所まで行ってあきらめ」、別の目的地を選び直します（壁に向かって走り続けない）。
        ・0.5秒ごとに「動けていない／動いているのに近づいていない(壁づたいに滑っている)」を検出 →
          詰まった場所を避けて経路を引き直し → それでもダメなら少し脇へ抜ける → 何度も詰まる目的地は捨てます。
-       ・Lv2/3：撃ちも撃たれもしない睨み合い・隠れっぱなしが続いたら、一気に詰めます(LV表の stall)。
+       ・撃ちも撃たれもしない睨み合い・隠れっぱなしが続いたら、一気に詰めます(BOT の stall)。
    ■ 【人間らしい動き】
        ・向きをなめらかに変える(turn)／道中ちょっとふらつく(wob)／ときどき足を止めて周りを見回す(look)
-       ・Lv2/3：見えない所から撃たれたら、弾が来た方向を探しに行く
+       ・見えない所から撃たれたら、弾が来た方向を探しに行く
        ・ジェムは一度狙ったら簡単に乗り換えない／壁の向こうのジェムは少し後回し
-   ■ エイムは全レベルでばらつきがあり、全弾は当たりません（数値は下の LV 表）。
-   ■ デバッグ用：URL に ?botlv=3 を付けると全ボットが Lv3（1・2も同様）、?botdebug=1 でコンソールにレベル表示。
-       ゲーム中にコンソールで BOTAI.setLevel(3) と打っても全ボットを切り替えられます。
+   ■ 【強奪(ヘイスト)】人間のプレイヤーのように動きます（詳しくは下の「強奪(ヘイスト)」の説明と HSC）
+       ・攻め：敵の金庫が撃てる位置まで行って金庫を撃つ。遠くに見えているだけの敵は追いかけず、目の前に来た「邪魔な敵」だけ相手をする
+       ・撃つ相手：自分を撃ってくる／近い／倒せる敵 → 敵、それ以外 → 金庫
+       ・守り：自分の金庫が攻められている(敵が近くにいる／HPが減った)時、金庫に近い味方が戻って迎え撃つ。遠くの味方は攻め続ける
+       ・体力が減ったら敵のいない後ろへ下がって回復／金庫を撃つ位置で少し左右に動く
+   ■ エイムにはばらつきがあり、全弾は当たりません（数値は下の BOT）。
    ===================================================================== */
 (function(){
 'use strict';
@@ -34,23 +33,17 @@ const rnd=Math.random,hyp=Math.hypot,atan2=Math.atan2,cos=Math.cos,sin=Math.sin,
 const clamp=(v,a,b)=>v<a?a:v>b?b:v;
 const gauss=()=>(rnd()+rnd()+rnd()-1.5)*2;            /* 平均0・標準偏差≒1 */
 
-/* ---------- レベル表（ここを書き換えると強さを調整できます） ----------
+/* ---------- 強さの設定（全ボット共通。ここを書き換えると調整できます） ----------
    think   : 周りを見直す間隔(秒)         react  : 敵を見つけてから動き出すまで(秒)
    sight   : 敵に気づく距離(マス)          aimSd  : エイムのばらつき(ラジアン。距離が遠いほど大きくなる)
    lead    : 動く敵の少し先を撃つ度合い(0=狙わない)   mem : 見失った敵を覚えておく秒数
    los     : 1=壁に遮られる時は撃たない   cover : 1=壁に隠れて顔を出す/ヒット&アウェイ
    probe   : 1=ブッシュに偵察射撃          ambush : 1=ブッシュで待ち伏せ
-   dodge   : 飛んでくる弾・爆弾を避ける確率  ult : 0=すぐ使う 1=ふつう 2=温存して使いどころを選ぶ
+   dodge   : 0より大きいと弾・爆弾を避けようとする(確率は下の DODGE)
    spd     : 移動速度の倍率                hesitate : 撃つのをためらう確率   retreatHp : この体力割合を切ると下がる */
-const LV={
- 1:{n:1,think:.4,react:.5,sight:11,aimSd:.13,lead:0,mem:0,los:0,cover:0,probe:0,ambush:0,dodge:0,ult:0,spd:.9,hesitate:.2,retreatHp:0,turn:6,wob:.22,look:.06,stall:0},
- 2:{n:2,think:.2,react:.3,sight:12.5,aimSd:.09,lead:.5,mem:3,los:1,cover:0,probe:0,ambush:0,dodge:.3,ult:1,spd:.96,hesitate:.08,retreatHp:.25,turn:9,wob:.16,look:.05,stall:4},
- 3:{n:3,think:.1,react:.16,sight:13.5,aimSd:.065,lead:.9,mem:8,los:1,cover:1,probe:1,ambush:1,dodge:.7,ult:2,spd:1,hesitate:.02,retreatHp:.4,turn:13,wob:.1,look:.03,stall:4.5}
-};
+const BOT={think:.1,react:.16,sight:13.5,aimSd:.065,lead:.9,mem:8,los:1,cover:1,probe:1,ambush:1,dodge:.7,spd:1,hesitate:.02,retreatHp:.4,turn:13,wob:.1,look:.03,stall:4.5};
 /*   turn : 向きを変える速さ(大きいほど機敏)   wob : 道中のふらつき(ラジアン)   look : 立ち止まって周りを見回す頻度(回/秒)
      stall: 睨み合い・隠れっぱなしがこの秒数続いたら、一気に詰める(0=しない) */
-let QS;try{QS=new URLSearchParams(location.search)}catch(e){QS=new URLSearchParams('')}
-const OPT={force:(()=>{const v=parseInt(QS.get('botlv'),10);return v>=1&&v<=3?v:0})(),debug:QS.get('botdebug')!=null};
 
 /* ---------- ちょっとした道具 ---------- */
 const okc=(tx,tz)=>tx>=0&&tz>=0&&tx<W&&tz<H&&!solid(tx+.5,tz+.5);   /* そのマスは歩ける？ */
@@ -114,56 +107,127 @@ function flood(u,maxD){
  return out}
 
 /* ---------- ボットごとの状態 ---------- */
-function mkState(u){
- const lv=OPT.force||1+Math.floor(rnd()*3);
- const S={u,lv,L:LV[lv],t:0,last:null,round:-1};
- if(OPT.debug)console.info('[BOTAI] '+u.c.n+' = Lv'+lv);
- return S}
+function mkState(u){return{u,L:BOT,t:0,last:null,round:-1}}
 function resetTac(S,u){
  S.round=roundId();S.t0=S.t;
  S.mem=new Map();S.tgt=null;S.lastT=null;S.pt=0;S.tt=0;S.tp=S.t;S.dtPlan=.3;
  S.mv='hold';S.goal=null;S.goalKind='';S.path=null;S.pathT=-9;S.pg={x:0,z:0};S.vec={x:0,z:0};S.vk=1;S.sneak=false;
  S.side=rnd()<.5?1:-1;S.sf=0;S.fc=.2;S.pb=1+rnd()*2;S.ph='peek';S.phT=S.t;S.volley=0;S.volMax=2;S.amb=0;
- S.hp=u.hp;S.hurt=0;S.hurtAt=-9;S.dodgeUntil=0;S.dodgeVec={x:0,z:0};S.grp=new WeakSet();S.dodged=new WeakSet();
- S.upT=null;S.upDelay=0;S.escape=0;S.rn=0;S.ra=0;S.sk=.5;S.px=u.x;S.pz=u.z;S.want=0;S.stuck=0;S.retreat=0;
+ S.hp=u.hp;S.hurt=0;S.hurtAt=-9;S.dodgeUntil=0;S.dodgeCd=0;S.dodgeVec={x:0,z:0};S.grp=new WeakSet();S.dodged=new WeakSet();S.dwait=new WeakMap();
+ S.upT=null;S.upDelay=0;S.escape=0;S.rn=0;S.ra=0;S.sk=.5;S.px=u.x;S.pz=u.z;S.want=0;S.stuck=0;
  S.av=[];S.bad=[];S.stuckAll=0;S.stuckT=-9;S.prPath=null;S.prLen=0;S.hx=0;S.hz=0;S.hl=0;S.pause=0;S.glanceT=S.t;S.wph=rnd()*6.28;S.unreach=-9;S.noPath=0;
- S.lastShot=-9;S.push=0;S.engT=S.t;S.tgtT=null;S.nT=0;S.nx=0;S.nz=0;S.l1g=null;
- S.hsP=null;S.hsD=null;S.hsF=0;S.pushT=(S.lv===3?6+rnd()*9:3+rnd()*6);S.pat=null;S.patT=0;S.patI=0;S.huntT=0;
- /* Lv1(古い動き)用 */
- u.at=0;u.cd=.5;u.pt=.5;u.pk={x:u.x,z:u.z};u.rn=0;u.en=null}
+ S.lastShot=-9;S.push=0;S.engT=S.t;S.tgtT=null;
+ S.hsP=null;S.hsD=null;S.hsF=0;S.pushT=6+rnd()*9;S.pat=null;S.patT=0;S.patI=0;S.huntT=0;
+ S.hsRole='atk';S.rest=0;S.restT=0;S.restP=null;S.pkT=-9;S.pkV=null}
 
 /* =====================================================================
-   強奪(ヘイスト)：敵の金庫を壊しに行く／自分の金庫を守る
-   ・攻め役：敵の金庫が撃てる位置(射線が通る所)へ行き、敵が見えていなければ金庫を撃つ
-   ・守り役：金庫の前をうろうろして、近づく敵を迎え撃つ。自分の金庫のHPが大きく負けている時は、他のボットも守りに戻る
-   ・敵が見えている時は、今まで通り敵との戦いを優先します
+   強奪(ヘイスト)：人間のプレイヤーのように「敵の金庫を壊しに行く／邪魔な敵は倒す／自分の金庫が攻められたら守る」
+   ・攻め役：敵の金庫が撃てる位置(射線が通る所)まで行き、金庫を撃ち続けます。
+             敵が見えていても、遠くにいるだけなら追いかけず金庫を撃ちます。
+             自分を撃ってくる敵・射程の近くまで来た敵は、金庫より先に迎え撃ちます。
+   ・守り役：自陣の金庫の前で待ち、近づいてきた敵を迎え撃ちます。普段は全員が攻め役で、守り役になるのは金庫が攻められた時だけです。
+   ・自分の金庫が攻撃されている時(敵が金庫の近くにいる／金庫のHPが減った)は、金庫に近い味方(1〜2人)が守りに戻ります。
+     遠くで敵の金庫を撃っている味方は、そのまま攻め続けます。ただし金庫が撃たれ続けているのに近くに誰もいない時は、いちばん近い1人だけ戻ります。
+   ・残り時間わずかで、金庫のHPが勝っているチームは守りを厚く、負けているチームは全員で攻めます。
+   ・撃つ対象は「自分を脅かす敵 → 金庫」の順。敵が撃てない/遠い時は金庫を撃ちます。
+   ・数字は下の HSC で調整できます。
    ===================================================================== */
+const HSC={
+ defR:11,          /* 自分の金庫が攻められた時、金庫からこの距離(マス)以内にいる味方が守りに戻る */
+ engage:1.2,       /* 守り役：敵が自分の射程のこの距離(マス)まで近づいたら迎え撃つ */
+ near:5.5,         /* 敵がこの距離(マス)以内まで来たら、攻め役も足を止めて相手をする(「邪魔な敵」) */
+ leash:12,         /* 守り役が金庫から離れて追いかけてよい距離(マス) */
+ recallLead:.15,   /* 金庫が撃たれ続けている時、自分の金庫の残りが相手より「これ」以上多くなければ、遠くにいる1人が戻る */
+ lateT:32          /* 残りこの秒数を切ったら「勝っているなら守る／負けているなら全員で攻める」 */
+};
 const hsOwn=u=>HSS.s[u.team],hsEn=u=>HSS.s[1-u.team];
+/* ---- チーム全体で共有する情報(1フレームに1回だけ計算) ----
+   th    : 自分の金庫の近くにいる敵(味方の誰かに見えている敵だけ。距離が近い順)
+   under : 自分の金庫が攻められている(敵が近くにいる／さっきHPが減った)
+   roles : 味方ボットごとの役割  'def'=守る  'atk'=攻める */
+const HI=[{},{}];
+function hsIntel(team){
+ const r=HI[team],own=HSS.s[team],en=HSS.s[1-team];
+ if(r.tm===tm&&r.own===own)return r;
+ if(r.own!==own){r.own=own;r.hp=own.hp;r.dropT=-99;r.underT=-99}                 /* 新しい試合 */
+ if(own.hp<r.hp-.5)r.dropT=tm;else if(own.hp>r.hp+.5){r.dropT=-99;r.underT=-99}
+ r.hp=own.hp;r.tm=tm;
+ const all=U.filter(m=>m.team===team&&m.alive),bots=all.filter(m=>!m.isP&&!m.rem),th=[];
+ for(const e of U){
+  if(e.team===team||!e.alive||e.cc)continue;
+  const d=hyp(e.x-own.x,e.z-own.z);if(d>min(reach(e),10)+3.2)continue;             /* その敵の射程で金庫に届きそうな距離 */
+  if(all.some(m=>hyp(e.x-m.x,e.z-m.z)<=13.5&&vis(e,m)))th.push({e,d})}            /* 味方の視界(ブッシュに隠れた敵は見えない) */
+ th.sort((a,b)=>a.d-b.d);r.th=th;
+ if(own.hp>0&&(tm-r.dropT<3.5||th.length>0))r.underT=tm;
+ r.under=own.hp>0&&tm-r.underT<2;
+ const roles=new Map(),eh=en?en.hp/en.mx:1,oh=own.hp/own.mx,late=tleft<HSC.lateT,ahead=oh>eh+.02,behind=oh<eh-.02;
+ for(const m of bots)roles.set(m,'atk');
+ if(late&&ahead){for(const m of bots)if(m.si>=1)roles.set(m,'def')}                 /* 終盤に勝っている時は守りを厚く(攻め役1人だけ残して、あとは金庫の前で守る) */
+ if(r.under){                                                                        /* 金庫が攻められている → 金庫に近い味方が戻る */
+  const near=bots.map(m=>({m,d:hyp(m.x-own.x,m.z-own.z)})).sort((a,b)=>a.d-b.d),need=th.length>=2?2:1;let k=0;
+  for(const q of near){if(k>=need)break;if(q.d<=HSC.defR){roles.set(q.m,'def');k++}}
+  if(k===0&&th.length>0&&tm-r.dropT<2&&oh<eh+HSC.recallLead&&near.length)roles.set(near[0].m,'def')}   /* 近くに誰もいなくても、金庫が実際に撃たれ続けていて(こちらが優勢でもない)なら、いちばん近い1人は戻る */
+ r.roles=roles;return r}
+const hsRoleOf=u=>hsIntel(u.team).roles.get(u)||'atk';
+/* 敵の金庫を撃てる位置：射線が通って、射程の7〜8割くらいの距離(近すぎず遠すぎず)。味方と重ならないように散らばる */
 function hsStand(u,S){
  const en=hsEn(u);if(!en)return{x:MX,z:MZ};
- const R=min(reach(u)*.8,8.2),fw=fwdOf(u);
- for(let i=0;i<9;i++){
-  const d=R*(.55+rnd()*.45),x=clamp(en.x+(u.si-1)*2.6+(rnd()-.5)*4.2,2,W-2),z=en.z-fw*d;
-  const pt=snapOK(x,z);
-  if(pt&&hyp(pt.x-en.x,pt.z-en.z)<R+.6&&los(pt.x,pt.z,en.x,en.z)&&!isBad(S,pt.x,pt.z))return pt}
- return snapOK(en.x,en.z-fw*R*.7)||{x:MX,z:MZ}}
+ const R=min(reach(u)*.8,8.2),fw=fwdOf(u);let best=null,bs=-1e9;
+ for(let i=0;i<14;i++){
+  const d=R*(.5+rnd()*.5),x=clamp(en.x+(u.si-1)*2.6+(rnd()-.5)*5,2,W-2),z=en.z-fw*d;
+  const pt=snapOK(x,z);if(!pt)continue;
+  const dd=hyp(pt.x-en.x,pt.z-en.z);if(dd>R+.6||isBad(S,pt.x,pt.z)||!los(pt.x,pt.z,en.x,en.z))continue;
+  let sc=-abs(dd-R*.78)*.6-hyp(pt.x-u.x,pt.z-u.z)*.04+rnd()*.6;
+  if(losM(pt.x,pt.z,en.x,en.z))sc+=1.5;                                            /* 角ぎりぎりでない(余裕を持って撃てる) */
+  if(inBush(pt.x,pt.z))sc+=.8;
+  for(const m of U)if(m!==u&&m.team===u.team&&m.ba&&m.ba.hsP&&hyp(m.ba.hsP.x-pt.x,m.ba.hsP.z-pt.z)<1.8)sc-=2;
+  if(sc>bs){bs=sc;best=pt}}
+ return best||snapOK(en.x,en.z-fw*R*.7)||{x:MX,z:MZ}}
+function hsGuard(u,S,own){                                                         /* 自分の金庫の前をうろうろ */
+ if(!S.hsD||S.t-S.hsDT>4||hyp(S.hsD.x-u.x,S.hsD.z-u.z)<1){S.hsDT=S.t;const fw=fwdOf(u);S.hsD=snapOK(clamp(own.x+(rnd()-.5)*8,2.5,W-2.5),own.z+fw*(2+rnd()*3.5))||{x:own.x,z:own.z+fw*3}}
+ return S.hsD}
+/* 戦闘中でない時の目的地 */
 function hsGoal(u,S){
  const own=hsOwn(u),en=hsEn(u);if(!own||!en)return{x:MX,z:MZ};
- let th=null,td=1e9;
- for(const m of S.mem.values()){if(!m.vis&&S.t-m.last>2.5)continue;const d=hyp(m.x-own.x,m.z-own.z);if(d<11&&d<td){td=d;th=m}}
- const ownR=own.hp/own.mx,enR=en.hp/en.mx,def=u.si===2||ownR<enR-.2;
- if(th&&(def||td<7))return{x:th.x,z:th.z};                       /* 自分の金庫に近づく敵を迎え撃つ */
- if(def){                                                          /* 金庫の前を守る */
-  if(!S.hsD||S.t-S.hsDT>4||hyp(S.hsD.x-u.x,S.hsD.z-u.z)<1){S.hsDT=S.t;const fw=fwdOf(u);S.hsD=snapOK(clamp(own.x+(rnd()-.5)*8,2.5,W-2.5),own.z+fw*(2+rnd()*3.5))||{x:own.x,z:own.z+fw*3}}
-  return S.hsD}
- if(!S.hsP||S.t-S.hsPT>8||isBad(S,S.hsP.x,S.hsP.z)){S.hsP=hsStand(u,S);S.hsPT=S.t}   /* 攻め役：金庫の前へ(一度決めたらしばらく動かない) */
+ const I=hsIntel(u.team),role=hsRoleOf(u);S.hsRole=role;
+ if(role==='def'){                                                                 /* 守り：金庫に近づく敵 → さっき見た敵 → 金庫の前 */
+  if(I.th.length){const e=I.th[0].e;return{x:e.x,z:e.z}}
+  let m0=null,md=1e9;for(const m of S.mem.values()){if(!m.vis&&S.t-m.last>2.5)continue;const d=hyp(m.x-own.x,m.z-own.z);if(d<11&&d<md){md=d;m0=m}}
+  if(m0)return{x:m0.x,z:m0.z};
+  return hsGuard(u,S,own)}
+ if(!S.hsP||S.t-S.hsPT>8||isBad(S,S.hsP.x,S.hsP.z)){S.hsP=hsStand(u,S);S.hsPT=S.t}   /* 攻め：金庫の前へ(一度決めたらしばらく動かない) */
  return S.hsP}
-/* 敵が見えていない時、射程に敵の金庫が入っていたら撃つ */
+/* この敵は「迎え撃つ相手」か？(遠くに見えているだけの敵は追いかけない) */
+function hsEngaged(u,S,T){
+ const R=reach(u),d=T.d,e=T.e,Re=reach(e),own=hsOwn(u);
+ if(d<=HSC.near)return true;                                                       /* 目の前まで来た(ぶつかった)敵は必ず相手をする */
+ if(S.hsRole==='def'){                                                             /* 守り：自分の金庫の近くの敵／射程に入った敵(金庫から離れすぎない範囲で) */
+  if(own&&hyp(e.x-own.x,e.z-own.z)<min(Re,10)+3.5)return true;
+  return d<=R+HSC.engage&&!!own&&hyp(u.x-own.x,u.z-own.z)<=HSC.leash}
+ return false}                                                                     /* 攻め：遠くの敵とは撃ち合っても足は止めない(金庫を目指す。撃つ相手は hsPick が決める) */
+/* 金庫を撃てる状況か(射程と射線だけ。弾やクールダウンは見ない) → 撃てるなら敵の金庫を返す */
+function hsGeo(u){
+ const en=hsEn(u);if(!HSS.on||HSS.over||!en||en.hp<=0||u.fz>0||u.lp||KR.lock)return null;
+ const d=hyp(en.x-u.x,en.z-u.z);if(d>reach(u)*.95+.4)return null;
+ if(!u.c.a.lob&&!los(u.x,u.z,en.x,en.z))return null;
+ return en}
+/* 今撃つのは「敵」か「金庫」か。自分を脅かす敵(撃たれている・近い・倒せる)を先に、そうでなければ金庫。少しの間は同じ対象を続ける */
+function hsPick(u,S,T){
+ if(S.t<S.pkT&&(S.pkV!=='enemy'||T))return S.pkV;
+ const safeOK=!!hsGeo(u);let v;
+ if(!T)v=safeOK?'safe':null;
+ else{
+  const a=u.c.a,R=reach(u),d=T.d,e=T.e;
+  const eOK=d<=R*.97&&vis(e,u)&&(!S.L.los||a.lob||los(u.x,u.z,e.x,e.z));
+  if(!safeOK)v='enemy';
+  else if(!eOK)v='safe';
+  else v=(S.t-S.hurtAt<1.6||d<=R*.7||e.hp<=killDmg(u))?'enemy':'safe'}
+ S.pkV=v;S.pkT=S.t+.35+rnd()*.25;return v}
+/* 敵の金庫を撃つ */
 function hsShoot(u,S,dt){
- const en=hsEn(u);if(!HSS.on||HSS.over||!en||en.hp<=0||u.fz>0||u.lp||KR.lock||(u.acd||0)>0)return;
- const a=u.c.a,R=reach(u);if(a.en){if(u.ammo<.15)return}else if(u.ammo<1)return;
- const d=hyp(en.x-u.x,en.z-u.z);if(d>R*.95+.4)return;
- if(!a.lob&&!los(u.x,u.z,en.x,en.z))return;
+ const en=hsGeo(u);if(!en||(u.acd||0)>0)return;
+ const a=u.c.a;if(a.en){if(u.ammo<.15)return}else if(u.ammo<1)return;
+ const d=hyp(en.x-u.x,en.z-u.z);
  S.hsF=(S.hsF||0)-(dt||0);if(S.hsF>0)return;S.hsF=.1+rnd()*.12;
  const ang=atan2(en.z-u.z,en.x-u.x)+gauss()*.02;
  const k=ultKind(u.c.s);
@@ -171,43 +235,7 @@ function hsShoot(u,S,dt){
  atk(u,ang,0,a.lob?min(d,a.rng):null)}
 
 /* =====================================================================
-   Lv1：今までのAIに近い動き（壁に向かってまっすぐ進み、引っかかったらランダムに動いて抜ける）
-   変えた点：ブッシュに隠れた敵の本当の位置を知らない / エイムがばらつく
-   ===================================================================== */
-function lv1Goal(u,S){
- if(HS){const e=near(u,12);if(e)return{x:e.x+S.nx,z:e.z+S.nz};return hsGoal(u,S)}
- if(!KO){                                  /* ジェム：近いジェムへ。壁の向こうのジェムは少し後回し／一度決めたら簡単には乗り換えない */
-  let gx=MX+(rnd()-.5)*2,gz=MZ+(u.team?-1.5:1.5),bg=1e9,bq=null;
-  for(const q of G){if(isBad(S,q.x,q.z))continue;const d=hyp(q.x-u.x,q.z-u.z)*(los(u.x,u.z,q.x,q.z)?1:1.35);if(d<bg){bg=d;bq=q}}
-  if(S.l1g&&G.indexOf(S.l1g)>=0&&bq!==S.l1g){const o=S.l1g,d=hyp(o.x-u.x,o.z-u.z)*(los(u.x,u.z,o.x,o.z)?1:1.35);if(d<bg+2.2){bq=o;bg=d}}
-  S.l1g=bq;if(bq){gx=bq.x;gz=bq.z}
-  if(tg[u.team]>=10&&u.gems>0){gx=MX;gz=u.team?SPZ.t+.5:SPZ.b-.5}
-  return{x:gx,z:gz}}
- /* ノックアウト：見えている敵にだけ向かう。見えなければ自陣の前で構えて、だんだん前へ出る */
- const fwd=fwdOf(u),e=near(u,12);
- if(inGas(u.x,u.z,1.5))return{x:MX,z:MZ};
- if(e)return{x:e.x+S.nx,z:e.z+S.nz};
- if(KR.t<6)return snapOK(MX+(u.si-1)*4,MZ-fwd*5)||{x:MX,z:MZ};
- return snapOK(clamp(MX+(u.si-1)*4+S.nx*1.5,2.5,W-2.5),MZ+fwd*(1+min(11,(KR.t-6)*.35)))||{x:MX,z:MZ}}
-function runClassic(u,S,dt){
- u.at-=dt;u.cd-=dt;
- if(u.at<=0){u.at=.35+rnd()*.3;u.st=rnd()<.5?1:-1;u.en=near(u,u.c.a.rng);
-  if(S.t>S.nT){S.nT=S.t+1.5+rnd()*1.2;S.nx=(rnd()-.5)*2;S.nz=(rnd()-.5)*2}
-  S.goal=lv1Goal(u,S);S.goalKind='l1';S.mv='goal';S.sneak=false}
- const e=u.en;
- if(e&&e.alive){const dx=e.x-u.x,dz=e.z-u.z,d=hyp(dx,dz)||1,rg=reach(u);
-  if(d<rg+1.5){const k=d>rg*.7?1:(d<rg*.4&&u.c.id!=2&&u.c.id!=12?-1:0);
-   if(k>0&&!sweep(u,e.x,e.z)){S.mv='goal'}                      /* 壁や川をはさんでいる → 回り込む(経路探索) */
-   else{S.vec={x:dx/d*k-dz/d*u.st*.7,z:dz/d*k+dx/d*u.st*.7};S.vk=1;S.mv='steer'}
-   if(u.cd<=0&&(d<rg||(u.sup>=100&&useSup(u,d)))){
-    const a=atan2(dz,dx)+gauss()*S.L.aimSd*(.7+d/15);
-    u.cd=min(.3+rnd()*.3,(u.c.ad||.6)+rnd()*.1);
-    if(u.sup>=100&&useSup(u,d))atk(u,u.c.s.piper?a+Math.PI:a,1,u.c.s.piper?null:d);else if(d<rg)atk(u,a,0,d)}}}
- move(u,S,dt);
- if(HS&&!(e&&e.alive))hsShoot(u,S,dt)}
-
-/* =====================================================================
-   Lv2 / Lv3：認知 → 方針 → 移動 → 攻撃
+   認知 → 方針 → 移動 → 攻撃
    ===================================================================== */
 /* ---------- 認知：見えている敵だけを知っていて、見失っても少しの間は覚えている ---------- */
 function perceive(u,S){
@@ -236,8 +264,9 @@ function perceive(u,S){
  /* 目標を選ぶ（気づくまで L.react 秒かかる） */
  let best=null,bs=1e9;
  for(const m of S.mem.values()){
-  if(!m.vis||now-m.first<L.react)continue;
+  if(!m.vis||m.e.cc||now-m.first<L.react)continue;
   const e=m.e;let sc=m.d;
+  if(HS&&S.hsRole==='def'){const own=hsOwn(u);if(own)sc=hyp(e.x-own.x,e.z-own.z)+m.d*.4}   /* 守り：自分の金庫に近い敵を優先 */
   if(L.cover){sc+=(e.hp/e.mx)*5;if(e.hp<=killDmg(u))sc-=4;if(!KO&&e.gems>=3)sc-=2}   /* 弱った敵・ジェムを持った敵を優先 */
   if(S.tgt===m)sc-=1.6;
   if(sc<bs){bs=sc;best=m}}
@@ -264,23 +293,36 @@ const killDmg=u=>{const a=u.c.a;return a.d*(a.n||a.sh||1)*.6};
 function enemyEmpty(m,now){const sh=m.shots;while(sh.length&&now-sh[0]>3)sh.shift();if(sh.length<3)return false;return now-sh[sh.length-1]<(m.e.c.rl||1.3)*.85}
 function trackHurt(u,S,dt){const d=S.hp-u.hp;if(d>0){S.hurt+=d;S.hurtAt=S.t}S.hp=u.hp;S.hurt*=max(0,1-dt*.9)}
 
-/* ---------- 避ける：飛んでくる弾と、投げ物の着地点 ---------- */
+/* ---------- 避ける：飛んでくる弾と、投げ物の着地点 ----------
+   以前は「投げ物を見た瞬間に(反応時間ゼロで)、84%の確率で必ず爆風の外へ出る」ため、グレナーデやイヴクロースの攻撃が
+   ほぼ全部避けられていました(回避チート)。人間に近づけるため、次のルールにしました。
+     ① 撃たれてから反応するまでに時間がかかる(BOT の react)
+     ② 着弾までに爆風の外へ出られる時だけ避けられる(間に合わなければ当たる)
+     ③ 避けようとするのは一部だけ(下の DODGE)
+     ④ 一度避けたら、しばらく次の攻撃は避けられない(cd 秒) */
+const DODGE={lob:.34,blt:.2,cd:1.6};   /* 投げ物を避ける確率／弾を避ける確率／避けた後に次を避けられるまでの秒数 */
 function dodgeCheck(u,S){
- const L=S.L;if(S.t<S.dodgeUntil)return;
+ const L=S.L;if(S.t<S.dodgeUntil||S.t<S.dodgeCd||u.fz>0||u.lp)return;
  for(const b of B){
-  if(b.dead||!b.o||b.o.team===u.team)continue;
-  if(b.lob){                                                 /* 投げ物：着地マーカーが見える */
-   if(!b.grp||S.dodged.has(b.grp))continue;
-   const dd=hyp(b.tx-u.x,b.tz-u.z);if(dd>(b.aoe||1.5)+.8)continue;
+  if(b.dead||!b.o||b.o.team===u.team||!b.grp||S.dodged.has(b.grp))continue;
+  const sp=hyp(b.vx,b.vz);
+  if(b.lob){                                                 /* 投げ物：着地マーカーは見えるが、気づいて動き出すまでに時間がかかる */
+   const dd=hyp(b.tx-u.x,b.tz-u.z),R=(b.aoe||1.5)+.4;if(dd>R+.5)continue;
+   let w=S.dwait.get(b.grp);if(w==null){w=S.t+L.react*(.9+rnd()*.6);S.dwait.set(b.grp,w)}
+   if(S.t<w)continue;
    S.dodged.add(b.grp);
-   if(rnd()<min(1,L.dodge*1.2)){const l=dd||1;S.dodgeVec=dd<.2?{x:rnd()-.5,z:rnd()-.5}:{x:(u.x-b.tx)/l,z:(u.z-b.tz)/l};S.dodgeUntil=S.t+.6}
+   if(dd>=R+.2)continue;                                     /* もう爆風の外 */
+   const tr=b.l/max(sp,1),reach=spd(u)*L.spd*max(0,tr-.05);   /* 着弾までの残り時間で動ける距離 */
+   if(reach<R+.25-dd)continue;                               /* 間に合わない → 避けきれず当たる */
+   if(rnd()<DODGE.lob){const l=dd||1;S.dodgeVec=dd<.2?{x:rnd()-.5,z:rnd()-.5}:{x:(u.x-b.tx)/l,z:(u.z-b.tz)/l};S.dodgeUntil=S.t+min(.7,tr+.15);S.dodgeCd=S.t+DODGE.cd}
    return}
-  const vx=b.vx,vz=b.vz,sp2=vx*vx+vz*vz;if(sp2<1)continue;
-  const rx=u.x-b.x,rz=u.z-b.z,tca=(rx*vx+rz*vz)/sp2;          /* 弾がいちばん近づくまでの時間 */
-  if(tca<.08||tca>.55||b.l<Math.sqrt(sp2)*tca)continue;
-  const cx=b.x+vx*tca-u.x,cz=b.z+vz*tca-u.z;if(hyp(cx,cz)>(b.r||.35)+.5)continue;
-  if(!b.grp||S.dodged.has(b.grp))continue;S.dodged.add(b.grp);
-  if(rnd()<L.dodge*.55){const sp=Math.sqrt(sp2),sg=(rx*vz-rz*vx)>0?-1:1;S.dodgeVec={x:-vz/sp*sg,z:vx/sp*sg};S.dodgeUntil=S.t+.4}
+  const sp2=sp*sp;if(sp2<1)continue;
+  const rx=u.x-b.x,rz=u.z-b.z,tca=(rx*b.vx+rz*b.vz)/sp2;       /* 弾がいちばん近づくまでの時間 */
+  if(tca<.1+L.react*.4||tca>.55||b.l<sp*tca)continue;          /* 反応して動く時間が残っていない弾は避けられない */
+  const cx=b.x+b.vx*tca-u.x,cz=b.z+b.vz*tca-u.z;if(hyp(cx,cz)>(b.r||.35)+.5)continue;
+  if((b.s0-b.l)/max(sp,3)<L.react*.8)continue;                  /* 撃たれた直後は反応できない */
+  S.dodged.add(b.grp);
+  if(rnd()<DODGE.blt){const sg=(rx*b.vz-rz*b.vx)>0?-1:1;S.dodgeVec={x:-b.vz/sp*sg,z:b.vx/sp*sg};S.dodgeUntil=S.t+.4;S.dodgeCd=S.t+DODGE.cd}
   return}}
 
 /* ---------- 撃つ ---------- */
@@ -296,7 +338,7 @@ function shootAt(u,S,T){
  const d=hyp(e.x-u.x,e.z-u.z);
  if(d>R*.97||!vis(e,u))return;                               /* 射程外／ブッシュに入られた */
  if(L.los&&!a.lob&&!los(u.x,u.z,e.x,e.z))return;             /* 壁に遮られている */
- if(L.cover&&!a.en&&u.ammo<2&&d>R*.8&&!T.empty&&e.hp>killDmg(u))return;   /* 弾を節約 */
+ if(L.cover&&!a.en&&u.ammo*3/(a.am||3)<2&&d>R*.8&&!T.empty&&e.hp>killDmg(u))return;   /* 弾を節約 */
  if(rnd()<L.hesitate){S.fc=.1+rnd()*.25;return}
  const p=aimPoint(u,S,T,d),ang=atan2(p.z-u.z,p.x-u.x)+gauss()*L.aimSd*(.7+d/15);
  const D=a.lob?clamp(hyp(p.x-u.x,p.z-u.z)+gauss()*.35,.8,R):d;
@@ -304,7 +346,7 @@ function shootAt(u,S,T){
  if(S.ph==='peek')S.volley++;
  if(L.cover&&S.volley>=S.volMax)S.tt=min(S.tt,.1)}           /* 撃ち終えたらすぐ隠れる */
 
-/* ブッシュへの偵察射撃(Lv3)：見えていない敵の本当の位置は使わず、「怪しい」ブッシュを狙う */
+/* ブッシュへの偵察射撃：見えていない敵の本当の位置は使わず、「怪しい」ブッシュを狙う */
 function huntPoint(u,S){
  let best=null;for(const m of S.mem.values()){if(m.vis)continue;if(!best||m.last>best.last)best=m}
  if(!best)return null;const age=S.t-best.last;if(age>S.L.mem)return null;
@@ -318,7 +360,7 @@ function tryProbe(u,S,dt){
  if(hp&&hp.m.hideB&&hp.age<5){                               /* 見失ったブッシュ */
   const d=hyp(hp.x-u.x,hp.z-u.z);
   if(d>2.6&&d<R*.95&&(a.lob||los(u.x,u.z,hp.x,hp.z))&&u.ammo>=1&&rnd()<.75){tx=hp.x;tz=hp.z;fast=true}}
- else if(u.ammo>=2.9&&!inGas(u.x,u.z,2)&&rnd()<.6){          /* 弾が満タンで余っている時だけ、ふつうのブッシュも撃つ */
+ else if(u.ammo*3/(u.c.a.am||3)>=2.9&&!inGas(u.x,u.z,2)&&rnd()<.6){          /* 弾が満タンで余っている時だけ、ふつうのブッシュも撃つ */
   const g=S.goal,gx=g?g.x-u.x:0,gz=g?g.z-u.z:fwdOf(u)*5,gl=hyp(gx,gz)||1,cand=[];let tot=0;
   const r=Math.ceil(R*.95);
   for(let dz=-r;dz<=r;dz++)for(let dx=-r;dx<=r;dx++){
@@ -362,11 +404,7 @@ function tryUlt(u,S,T){
  const e=T.e,d=hyp(e.x-u.x,e.z-u.z),airR=s.air||s.rng||6,R=reach(u);
  if(d>airR+(k==='guard'||k==='stealth'?R-airR+3:0))return false;
  const clean=()=>los(u.x,u.z,e.x,e.z);
- if(L.ult<2){                                                /* Lv2：撃てる場面なら、たまに使う(雑) */
-  if(k==='shot'&&!clean())return false;
-  if(rnd()<.35){S.fc=.3+rnd()*.5;return false}               /* 迷って少し間が空く */
-  return cast(u,S,T,k)}
- /* Lv3：使いどころを選ぶ */
+ /* 使いどころを選ぶ */
  const hpf=u.hp/u.mx,killable=e.hp<=ultDmg(s),hoard=wait>16,pinch=hpf<.45||S.hurt>u.mx*.2;
  let nIn=0;for(const m of S.mem.values())if(m.vis&&hyp(m.e.x-u.x,m.e.z-u.z)<airR)nIn++;
  let ok=false;
@@ -389,8 +427,12 @@ function tryUlt(u,S,T){
 function fire(u,S,dt,T){
  S.fc-=dt;
  if(u.fz>0||u.lp)return;
- if(u.sup>=100){if(S.upT==null){S.upT=S.t;S.upDelay=S.L.ult>=2?.8+rnd()*2.4:.3+rnd()*1.2}}else S.upT=null;
+ if(u.sup>=100){if(S.upT==null){S.upT=S.t;S.upDelay=.8+rnd()*2.4}}else S.upT=null;
  if(u.sup>=100&&S.fc<=0&&tryUlt(u,S,T))return;
+ if(HS){                                                    /* 強奪：脅かす敵がいれば敵を、そうでなければ敵の金庫を撃つ */
+  const pk=hsPick(u,S,T);
+  if(pk==='safe'){hsShoot(u,S,dt);return}
+  if(pk==='enemy'&&T){shootAt(u,S,T);return}}
  if(T)shootAt(u,S,T);else{tryHeal(u,S);tryProbe(u,S,dt)}}
 
 /* ---------- 方針：どこへ向かい、どう戦うか ---------- */
@@ -411,6 +453,17 @@ function gemGoal(u,S){
  S.gemT=best;
  if(best)return{x:best.x,z:best.z};
  return{x:MX+(rnd()-.5)*2,z:MZ+(u.team?-1.5:1.5)}}
+/* 殲滅：ジェムも金庫も無いので、敵を探して前へ出る。自陣の前→中央→敵陣の入口…とパトロールして、敵に出会ったら戦う(見失った敵は上の「見失った敵を探す」で追う) */
+function woGoal(u,S){
+ const fwd=fwdOf(u),lx=MX+(u.si-1)*4.2;
+ if(!S.pat||hyp(S.pat.x-u.x,S.pat.z-u.z)<1.8||S.t-S.patT>8){
+  const ks=[2,5,8,10,7,4];S.patI++;
+  for(let i=0;i<5;i++){const lane=i<3?lx+(rnd()-.5)*8:MX+(rnd()-.5)*14;
+   const pt=snapOK(clamp(lane,2.5,W-2.5),MZ+fwd*ks[(S.patI+(i>2?1:0))%ks.length]);
+   if(pt){S.pat=pt;if(!isBad(S,pt.x,pt.z))break}}
+  if(!S.pat)S.pat={x:MX,z:MZ}
+  S.patT=S.t}
+ return S.pat}
 function koGoal2(u,S){
  const fwd=fwdOf(u),lx=MX+(u.si-1)*4.2;
  if(S.t-S.t0<S.pushT)return snapOK(lx,MZ-fwd*4.5)||{x:MX,z:MZ};                                         /* 最初は自陣の前で構える */
@@ -422,19 +475,40 @@ function koGoal2(u,S){
   if(!S.pat)S.pat={x:MX,z:MZ}
   S.patT=S.t}
  return S.pat}
+/* 強奪：見失った敵を探しに行くのは「すぐ近くで見失った」か「自分の金庫の近く(守り)」の時だけ。それ以外は金庫を優先 */
+function hsHuntOK(u,S,hp){
+ if(hp.age<2.5&&hyp(hp.x-u.x,hp.z-u.z)<reach(u)+3)return true;
+ const own=hsOwn(u);return S.hsRole==='def'&&!!own&&hyp(hp.x-own.x,hp.z-own.z)<12}
+/* 強奪：体力が少ない攻め役は、敵のいない後ろへ下がって回復を待つ(体力は少し撃たれずにいると回復する) */
+function hsRest(u,S){
+ const L=S.L;if(!(L.retreatHp>0))return false;
+ const hpf=u.hp/u.mx,I=hsIntel(u.team),role=hsRoleOf(u),en=hsEn(u),allIn=!!en&&en.hp/en.mx<.2;   /* 敵の金庫があと少しなら下がらずに撃ち切る */
+ S.hsRole=role;
+ if(S.rest&&(hpf>=.85||S.t-S.restT>9||allIn||(role==='def'&&I.under)))S.rest=0;
+ else if(!S.rest&&role==='atk'&&!allIn&&hpf<L.retreatHp){S.rest=1;S.restT=S.t;S.restP=snapOK(clamp(u.x,2.5,W-2.5),u.z-fwdOf(u)*5)||ownBase(u)}
+ if(!S.rest)return false;
+ S.goal=S.restP;S.goalKind='rest';S.mv='goal';S.sneak=true;return true}
+/* 強奪：金庫を撃つ位置に着いたら、立ちっぱなしにならないよう少し左右に動く */
+function hsStrafe(u,S){
+ if(!(S.L.dodge>0)||S.hsRole!=='atk'||!S.goal||S.goalKind!=='travel')return false;
+ if(hyp(S.goal.x-u.x,S.goal.z-u.z)>.9||!hsGeo(u))return false;
+ const en=hsEn(u),dx=en.x-u.x,dz=en.z-u.z,d=hyp(dx,dz)||1;
+ S.side=-S.side||1;S.mv='steer';S.vec={x:-dz/d*S.side,z:dx/d*S.side};S.vk=.5;return true}
 function planTravel(u,S){
  const L=S.L;S.sneak=!!L.cover;S.goalKind='travel';
- if(S.unreach>S.t-1.2&&S.goal){markBad(S);S.pat=null;S.unreach=-9;S.path=null}          /* 行ける所まで来たのに届かない目的地 → あきらめて別の所へ */
+ if(S.unreach>S.t-1.2&&S.goal){markBad(S);S.pat=null;if(HS){S.hsP=null;S.hsD=null}S.unreach=-9;S.path=null}          /* 行ける所まで来たのに届かない目的地 → あきらめて別の所へ */
  const hp=huntPoint(u,S);
  if(hp&&isBad(S,hp.x,hp.z)){S.mem.delete(hp.m.e)}
- else if(hp){                                                                                 /* 見失った敵を探す */
+ else if(hp&&(!HS||hsHuntOK(u,S,hp))){                                                        /* 見失った敵を探す */
   S.goal={x:hp.x,z:hp.z};S.goalKind='hunt';S.mv='goal';
   const R=reach(u),d=hyp(hp.x-u.x,hp.z-u.z);
   if(d<1.8){S.huntT+=S.dtPlan;if(S.huntT>1.3){S.mem.delete(hp.m.e);S.huntT=0}}          /* 着いたのにいない → 探すのをやめる */
   if(L.probe&&R>5.6&&hp.m.hideB&&d<R*.8&&(u.c.a.lob||los(u.x,u.z,hp.x,hp.z))){S.mv='hold';S.huntT+=S.dtPlan;if(S.huntT>3){S.mem.delete(hp.m.e);S.huntT=0}}   /* 射程内で止まって様子を見る */
   return}
  S.huntT=0;
- S.goal=KO?koGoal2(u,S):HS?hsGoal(u,S):gemGoal(u,S);S.mv='goal'
+ if(HS&&hsRest(u,S))return;                                                                   /* 強奪：体力が少ない → 下がって回復 */
+ S.goal=KO?koGoal2(u,S):HS?hsGoal(u,S):WO?woGoal(u,S):gemGoal(u,S);S.mv='goal';
+ if(HS&&hsStrafe(u,S))return;                                                                 /* 強奪：金庫を撃ちながら少し左右に動く */
  /* 敵が見えていない道中：たまに足を止めて周りを見回す */
  if(L.look&&S.t-S.glanceT>7&&S.t-S.hurtAt>3&&!inGas(u.x,u.z,2)&&rnd()<L.look*S.dtPlan){S.pause=S.t+.25+rnd()*.35;S.glanceT=S.t}}
 
@@ -474,23 +548,9 @@ function bestCell(c,kind,S,u){
  if(S.goal&&S.goalKind===kind){const old=sc(c,{x:S.goal.x,z:S.goal.z,pl:hyp(S.goal.x-u.x,S.goal.z-u.z)});if(old>bs-1.2)return S.goal}   /* 今の目的地が十分良ければ変えない */
  return{x:best.x,z:best.z}}
 
-function planCombat2(u,S,T){                                  /* Lv2：ふつうの戦い方 */
- const e=T.e,R=reach(u),a=u.c.a,d=max(.01,T.d),short=R<=5.6,hpf=u.hp/u.mx;
- S.sneak=false;
- if(S.retreat&&hpf>.6)S.retreat=0;
- if(!S.retreat&&hpf<S.L.retreatHp&&d<R+3)S.retreat=1;
- if(S.retreat){S.mv='goal';S.goal=ownBase(u);S.goalKind='retreat';return}
- if(S.push>S.t&&d>R*.7){S.mv='goal';S.goal={x:e.x,z:e.z};S.goalKind='chase';return}   /* 睨み合い → 詰める */
- if(!a.lob&&d>2&&!los(u.x,u.z,e.x,e.z)){S.mv='goal';S.goal={x:e.x,z:e.z};S.goalKind='chase';return}   /* 壁の向こう → 回り込む */
- const k=d>R*.78?1:(d<R*.42&&!short?-1:0);
- if(k>0){S.mv='goal';S.goal={x:e.x,z:e.z};S.goalKind='chase';return}   /* 近づく時は経路探索(川や柵も避ける) */
- if(S.sf<=0){S.sf=.35+rnd()*.35;S.side=rnd()<.5?1:-1}
- const ux=(e.x-u.x)/d,uz=(e.z-u.z)/d;
- S.vec={x:ux*k-uz*S.side*.7,z:uz*k+ux*S.side*.7};S.vk=1;S.mv='steer'}
-
-function planCombat3(u,S,T){                                  /* Lv3：壁に隠れて顔を出す／ヒット&アウェイ */
+function planCombat(u,S,T){                                   /* 壁に隠れて顔を出す／ヒット&アウェイ */
  const L=S.L,e=T.e,now=S.t,R=reach(u),a=u.c.a,lob=!!a.lob,short=R<=5.6;
- const d=max(.01,T.d),ux=(e.x-u.x)/d,uz=(e.z-u.z)/d,hpf=u.hp/u.mx,ammo=u.ammo;
+ const d=max(.01,T.d),ux=(e.x-u.x)/d,uz=(e.z-u.z)/d,hpf=u.hp/u.mx,ammo=u.ammo*3/(u.c.a.am||3);
  const rHp=L.retreatHp+(u.gems>0?.1:0),lo=lob?2.6:max(1.8,R*.36),hi=R*.92;
  S.sneak=false;
  /* 睨み合い・隠れっぱなしが続いた → 隠れるのをやめて一気に詰める(ある程度近づいたら撃ちながら左右に動く) */
@@ -535,14 +595,15 @@ function plan(u,S,T){
  S.dtPlan=max(.05,S.t-(S.planT==null?S.t-.3:S.planT));S.planT=S.t;
  if(KO&&inGas(u.x,u.z,1.2)){S.mv='goal';S.goal={x:MX,z:MZ};S.goalKind='gas';S.sneak=false;return}   /* 毒ガスが最優先 */
  if(T&&S.escape>S.t){S.mv='goal';S.goal=ownBase(u);S.goalKind='escape';S.sneak=false;return}
+ if(HS){S.hsRole=hsRoleOf(u);if(T&&!hsEngaged(u,S,T))T=null}   /* 強奪：遠くに見えているだけの敵は追わず、金庫(攻め)／守りの動きを続ける */
  if(T){
   S.huntT=0;
   if(S.tgtT!==T.e){S.tgtT=T.e;S.engT=S.t}                  /* 目標が変わった → 数え直し */
   const act=max(S.lastShot,S.hurtAt,S.engT);
   if(S.L.stall&&S.push<=S.t&&S.t-act>S.L.stall&&T.d>2.2){S.push=S.t+3.5+rnd()*2;S.engT=S.t}    /* 撃ちも撃たれもしないまま続いた */
-  if(S.L.cover)planCombat3(u,S,T);else planCombat2(u,S,T);return}
+  planCombat(u,S,T);return}
  S.tgtT=null;
- S.amb=max(0,S.amb-S.dtPlan);S.retreat=S.retreat&&u.hp/u.mx<.6?1:0;
+ S.amb=max(0,S.amb-S.dtPlan);
  planTravel(u,S)}
 
 /* ---------- 移動 ---------- */
@@ -606,7 +667,7 @@ function move(u,S,dt){
  else if(S.mv==='goal'){const w=follow(u,S);if(w){mx=w.x-u.x;mz=w.z-u.z;k=1;
   /* 道中は少しだけ左右にふらつく(一直線だとロボットっぽい)。壁が近い時はしない */
   const gk=S.goalKind;
-  if(L.wob&&(gk==='travel'||gk==='hunt'||gk==='l1'||gk==='chase')&&hyp(mx,mz)>3.5&&hyp(S.goal.x-u.x,S.goal.z-u.z)>5){
+  if(L.wob&&(gk==='travel'||gk==='hunt'||gk==='chase')&&hyp(mx,mz)>3.5&&hyp(S.goal.x-u.x,S.goal.z-u.z)>5){
    const a=atan2(mz,mx)+sin(S.t*1.15+S.wph)*L.wob,cx=cos(a),cz=sin(a),r=wr(u)+.05;
    if(!hit(u.x+cx*.8,u.z+cz*.8,r)&&!hit(u.x+cx*.4,u.z+cz*.4,r)){mx=cx;mz=cz}}}}
  const l=hyp(mx,mz);let vx=0,vz=0;
@@ -634,16 +695,13 @@ function runSmart(u,S,dt){
  const te=T?T.e:null;
  if(S.tt<=0||te!==S.lastT){S.tt=(L.cover?.35:.5)+rnd()*.15;S.lastT=te;plan(u,S,T)}
  move(u,S,dt);
- fire(u,S,dt,T);
- if(HS&&!T)hsShoot(u,S,dt)}
+ fire(u,S,dt,T)}
 
 /* ---------- 入口 ---------- */
 function run(u,dt){
  let S=u.ba;if(!S||S.u!==u)S=u.ba=mkState(u);
  if(S.last==null||tm-S.last>.5||S.round!==roundId())resetTac(S,u);   /* 復活・ラウンド替わりなどで状態をリセット */
- S.last=tm;S.t+=dt;S.L=LV[S.lv];
- if(S.lv===1)runClassic(u,S,dt);else runSmart(u,S,dt)}
-function levels(){return U.filter(u=>u.ba).map(u=>({name:u.c.n,team:u.team,lv:u.ba.lv}))}
-function setLevel(n){OPT.force=n>=1&&n<=3?n|0:0;for(const u of U)if(u.ba){u.ba.lv=OPT.force||1+Math.floor(rnd()*3);u.ba.L=LV[u.ba.lv];u.ba.last=null}}
-window.BOTAI={run,LV,levels,setLevel,OPT};
+ S.last=tm;S.t+=dt;
+ runSmart(u,S,dt)}
+window.BOTAI={run};
 })();

@@ -71,13 +71,14 @@ button,input{font:inherit;color:inherit}
  <h3>テーマ（見た目・使えるブロック）</h3>
  <div class="mc" id="tc"></div><p id="trule"></p>
  <h3>マップ名</h3><input type="text" id="nm" maxlength="20">
- <h3>マップ一覧（出力すると全部入ります）</h3><div id="ls"></div>
+ <h3>マップ一覧（出力すると全部入ります）</h3><p>削除は、📤出力した maps.js をゲームのフォルダに上書きすると反映されます。</p><div id="ls"></div>
  <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
   <button class="y" id="nw">＋ 新規マップ</button>
   <label class="fl">📂 maps.js を読み込み<input type="file" id="fi" accept=".js,.json,.txt" hidden></label>
   <button id="dc" style="margin-left:auto">閉じる</button></div>
 </div></div>
 <div id="ts"></div>
+<script src="maps.js"></script>
 <script>
 (()=>{
 const $=s=>document.querySelector(s),W=21;
@@ -93,7 +94,8 @@ const BUILTIN=[{id:'gem',mode:'gem',theme:'cave',name:'ごつごつ坑道',built
 const MD={
  gem:{n:'エメラルドハント',c:'#a63ff0',ic:'💎',h:33,def:'cave',r:'中央の鉱山(ピンクのひし形)からジェムが出る。10個集めて12秒守ったチームの勝ち。'},
  ko:{n:'ノックアウト',c:'#f58a16',ic:'🎯',h:35,def:'desert',r:'相手を全滅させたらラウンド勝ち。3ラウンドのうち先に2ラウンド取ったチームの勝ち。時間がたつと毒ガスが外側から迫ってきます。'},
- hs:{n:'強奪',c:'#e83fa0',ic:'🔒',h:33,def:'candy',r:'相手の金庫(HP 80000)を先に壊したチームの勝ち。金庫(S)は下(青チーム)と上(赤チーム)に1つずつ置きます。置かなかった側は、真ん中の奥に自動で置かれます。マルチプレイでは遊べません。'}};
+ hs:{n:'強奪',c:'#e83fa0',ic:'🔒',h:33,def:'candy',r:'相手の金庫(HP 40000)を先に壊したチームの勝ち。金庫(S)は下(青チーム)と上(赤チーム)に1つずつ置きます。置かなかった側は、真ん中の奥に自動で置かれます。マルチプレイでは遊べません。'},
+ wo:{n:'殲滅',c:'#f723ae',ic:'💀',h:33,def:'candy',r:'先に相手チームを10回キルしたチームの勝ち。制限時間3分で、時間切れはキルが多いチームの勝ち(同点ならサドンデス)。やられても少しすると復活できます。金庫(S)は使いません。'}};
 /* ===== テーマ(見た目＋使えるブロック)：t=使えるブロック / edge=外周の作り(ring=四辺がけ・ud=上下が柵・none=なし) / sp=出撃位置のふちからの距離 ===== */
 const TH={
  cave:{n:'洞窟',c:'#6d3fd0',ic:'💎',bg:'#6c5462',t:'#RKCBb',edge:'ring',bc:'#',sp:2.5,bush:['#2fbfa0','#7cf0d0'],r:'洞窟：がけ(#)・岩・クリスタル・木箱・たる・ブッシュ。外周はがけ(#)で囲まれます。'},
@@ -107,6 +109,21 @@ const SYM=['反転なし','左右反転','上下反転','点対称','4方向反�
 const LS={g:k=>{try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},s:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 let custom=LS.g('mm_custom')||[],M,tool='W',sym=0,zoom=26,grid=true,userZ=false,hist=[],redo=[],dirty=false,down=0,last=null,hp=null;
 const cv=$('#cv'),view=$('#view'),pal=$('#pal'),uid=()=>'custom_'+Date.now().toString(36);
+/* ===== マップ一覧と削除 =====
+   同じフォルダの maps.js に入っているマップも一覧に出す(このブラウザに保存した版があれば、そちらを優先)。
+   mm_deleted = {id: true=削除 / false=復元}。maps.js の MAPS_DELETED より、このブラウザでの操作が優先 */
+const FILE=(Array.isArray(window.MAPS)?window.MAPS:[]).filter(m=>m&&m.rows&&!m.builtin&&!BUILTIN.some(b=>b.id===m.id)),FDEL=Array.isArray(window.MAPS_DELETED)?window.MAPS_DELETED:[];
+let del=LS.g('mm_deleted')||{};
+const gone=id=>id in del?!!del[id]:FDEL.includes(id);
+const builtins=()=>BUILTIN.filter(m=>!gone(m.id));
+const customs=()=>[...FILE.map(f=>custom.find(c=>c.id===f.id)||f),...custom.filter(c=>!FILE.some(f=>f.id===c.id))].filter(m=>!gone(m.id));
+const allMaps=()=>[...builtins(),...customs()];
+function removeMap(id){
+ custom=custom.filter(c=>c.id!==id);LS.s('mm_custom',custom);
+ del[id]=true;LS.s('mm_deleted',del);
+ const d=LS.g('mm_draft');if(d&&d.id===id)try{localStorage.removeItem('mm_draft')}catch(e){}
+ if(M.id===id)loadMap(blank(M.mode,M.theme));                       /* 開いているマップを消した時は、新しいマップに切り替える */
+ list()}
 const thOf=m=>TH[m.theme]?m.theme:(MD[m.mode]||MD.gem).def;                 /* theme が無い古いマップは、モードのもとのテーマ */
 const tools=(md,th)=>TH[th].t+(md==='hs'?'S':'');                            /* そのマップで使えるブロック(強奪の時は金庫も) */
 const border=(th,x,z,h)=>TH[th].edge==='ring'?(x==0||z==0||x==W-1||z==h-1):TH[th].edge==='ud'?(z==0||z==h-1):false;
@@ -219,23 +236,24 @@ const saved=()=>custom.some(c=>c.id===M.id);
 /* 強奪：金庫が上下に1つずつ無ければ、そのことを知らせる(無い側はゲームが真ん中の奥に自動で置きます) */
 function safeMsg(m){if(m.mode!=='hs')return'';const h=m.rows.length,n=[0,0];m.rows.forEach((r,z)=>[...r].forEach(c=>{if(c==='S')n[half(z,h)]++}));
  const miss=[n[1]?'':'上(赤)',n[0]?'':'下(青)'].filter(Boolean);return miss.length?'　※'+miss.join('と')+'の金庫が無いので、ゲームでは真ん中の奥に自動で置かれます':''}
-function saveCur(){const d=toData(M),i=custom.findIndex(c=>c.id===M.id);i<0?custom.push(d):custom[i]=d;LS.s('mm_custom',custom);dirty=false}
+function saveCur(){if(gone(M.id)){del[M.id]=false;LS.s('mm_deleted',del)}const d=toData(M),i=custom.findIndex(c=>c.id===M.id);i<0?custom.push(d):custom[i]=d;LS.s('mm_custom',custom);dirty=false}
 $('#sv').onclick=()=>{if(!dirty&&!saved())return toast('まだ変更がありません');saveCur();toast('保存しました'+safeMsg(M))};
 function fileText(){
- const all=[...BUILTIN,...custom],q=JSON.stringify;
- const head='/* マップメーカー出力 (既存マップ + 作ったマップ)\n   mode : gem=エメラルドハント / ko=ノックアウト / hs=強奪(ヘイスト)   ← ルール\n   theme: cave=洞窟 / desert=砂漠 / candy=お菓子   ← 見た目と使えるブロック(無ければモードのもとのテーマ)\n   rows : 1行=横21マス、上から下へ\n   文字 : (洞窟)   . 床  # がけ  R 岩  K クリスタル  C 木箱  B たる  b ブッシュ\n          (砂漠)   . 床  W 壁(壊せる)  C 木箱  B たる  ~ 水  b ブッシュ  c サボテン  F 柵\n          (お菓子) . 床  W クッキーの壁(壊せる)  L ロリポップ  M マシュマロ  P ロープ  Y さくらんぼ  b ブッシュ\n          S 金庫(強奪のときだけ。下半分=青チーム・上半分=赤チームに1つずつ)\n   spawn: blue=下のチーム red=上のチーム 座標は(x,z)マス単位(0.5=マスの中心) */\n';
- return head+'window.MAPS=[\n'+all.map(m=>' {"id":'+q(m.id)+',"mode":'+q(m.mode)+',"theme":'+q(thOf(m))+',"name":'+q(m.name)+(m.builtin?',"builtin":1':'')+',"w":21,"h":'+m.rows.length+',\n  "rows":[\n'+m.rows.map(r=>'   '+q(r)).join(',\n')+'\n  ],\n  "spawn":'+q(m.spawn)+'}').join(',\n')+'\n];\n'}
+ const all=allMaps(),q=JSON.stringify,dead=BUILTIN.filter(m=>gone(m.id)).map(m=>m.id);
+ const head='/* マップメーカー出力 (既存マップ + 作ったマップ)\n   mode : gem=エメラルドハント / ko=ノックアウト / hs=強奪(ヘイスト) / wo=殲滅   ← ルール\n   theme: cave=洞窟 / desert=砂漠 / candy=お菓子   ← 見た目と使えるブロック(無ければモードのもとのテーマ)\n   rows : 1行=横21マス、上から下へ\n   文字 : (洞窟)   . 床  # がけ  R 岩  K クリスタル  C 木箱  B たる  b ブッシュ\n          (砂漠)   . 床  W 壁(壊せる)  C 木箱  B たる  ~ 水  b ブッシュ  c サボテン  F 柵\n          (お菓子) . 床  W クッキーの壁(壊せる)  L ロリポップ  M マシュマロ  P ロープ  Y さくらんぼ  b ブッシュ\n          S 金庫(強奪のときだけ。下半分=青チーム・上半分=赤チームに1つずつ)\n   spawn: blue=下のチーム red=上のチーム 座標は(x,z)マス単位(0.5=マスの中心) */\n';
+ return head+'window.MAPS=[\n'+all.map(m=>' {"id":'+q(m.id)+',"mode":'+q(m.mode)+',"theme":'+q(thOf(m))+',"name":'+q(m.name)+(m.builtin?',"builtin":1':'')+',"w":21,"h":'+m.rows.length+',\n  "rows":[\n'+m.rows.map(r=>'   '+q(r)).join(',\n')+'\n  ],\n  "spawn":'+q(m.spawn)+'}').join(',\n')+'\n];\n'+(dead.length?'window.MAPS_DELETED='+q(dead)+';\n':'')}
 $('#ou').onclick=()=>{if(dirty||saved())saveCur();
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([fileText()],{type:'text/javascript'}));a.download='maps.js';document.body.appendChild(a);a.click();a.remove();
- toast('maps.js を出力：既存'+BUILTIN.length+'＋作成'+custom.length+safeMsg(M))};
+ toast('maps.js を出力：既存'+builtins().length+'＋作成'+customs().length+safeMsg(M))};
 $('#fi').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();
- r.onload=()=>{try{const t=r.result,L=JSON.parse(t.slice(t.indexOf('['),t.lastIndexOf(']')+1));let n=0;
-  L.forEach(m=>{if(m.builtin||BUILTIN.some(b=>b.id===m.id))return;const i=custom.findIndex(c=>c.id===m.id);i<0?custom.push(m):custom[i]=m;n++});
-  LS.s('mm_custom',custom);list();toast(n+'件読み込みました')}catch(err){toast('読み込めませんでした')}};
+ r.onload=()=>{try{const t=r.result.split('window.MAPS_DELETED')[0],L=JSON.parse(t.slice(t.indexOf('['),t.lastIndexOf(']')+1));let n=0;
+  L.forEach(m=>{const was=gone(m.id);del[m.id]=false;                 /* 読み込んだファイルに入っているマップは、削除していても元に戻す */
+  if(m.builtin||BUILTIN.some(b=>b.id===m.id)){if(was)n++;return}const i=custom.findIndex(c=>c.id===m.id);i<0?custom.push(m):custom[i]=m;n++});
+  LS.s('mm_custom',custom);LS.s('mm_deleted',del);list();toast(n+'件読み込みました')}catch(err){toast('読み込めませんでした')}};
  r.readAsText(f);e.target.value=''};
 /* ===== 特別ルール(モード・テーマ・名前・一覧) ===== */
-function list(){const all=[...BUILTIN,...custom];
- $('#ls').innerHTML=all.map((m,i)=>`<div class="rw"><b>${m.name.replace(/</g,'&lt;')}</b><small>${(MD[m.mode]||MD.gem).n}・${TH[thOf(m)].n}${m.builtin?'・既存':''}</small><button data-a="ed" data-i="${i}">編集</button>${m.builtin?'':`<button class="r" data-a="del" data-i="${i}">削除</button>`}</div>`).join('');
+function list(){const all=allMaps();
+ $('#ls').innerHTML=all.map((m,i)=>`<div class="rw"><b>${m.name.replace(/</g,'&lt;')}</b><small>${(MD[m.mode]||MD.gem).n}・${TH[thOf(m)].n}${m.builtin?'・既存':''}</small><button data-a="ed" data-i="${i}">編集</button><button class="r" data-a="del" data-i="${i}">削除</button></div>`).join('');
  $('#mc').innerHTML=Object.keys(MD).map(k=>`<button data-m="${k}" class="${k===M.mode?'on':''}" style="background:${MD[k].c}">${MD[k].ic} ${MD[k].n}</button>`).join('');
  $('#tc').innerHTML=Object.keys(TH).map(k=>`<button data-t="${k}" class="${k===M.theme?'on':''}" style="background:${TH[k].c}">${TH[k].ic} ${TH[k].n}</button>`).join('');
  $('#rule').textContent=MD[M.mode].r;$('#trule').textContent=TH[M.theme].r}
@@ -249,10 +267,11 @@ function switchTo(md,th){
 $('#mc').onclick=e=>{const b=e.target.closest('button');if(!b||b.dataset.m===M.mode)return;switchTo(b.dataset.m,M.theme)};
 $('#tc').onclick=e=>{const b=e.target.closest('button');if(!b||b.dataset.t===M.theme)return;switchTo(M.mode,b.dataset.t)};
 $('#nw').onclick=()=>{if(dirty&&!confirm('保存していない変更は消えます。新規にしますか？'))return;loadMap(blank(M.mode,M.theme));$('#dlg').classList.remove('on')};
-$('#ls').onclick=e=>{const b=e.target.closest('button');if(!b)return;const all=[...BUILTIN,...custom],m=all[b.dataset.i];
+$('#ls').onclick=e=>{const b=e.target.closest('button');if(!b)return;const all=allMaps(),m=all[b.dataset.i];
  if(b.dataset.a==='ed'){if(dirty&&!confirm('保存していない変更は消えます。開きますか？'))return;loadMap(JSON.parse(JSON.stringify(m)),1);$('#dlg').classList.remove('on')}
- else if(confirm('「'+m.name+'」を削除しますか？')){custom.splice(b.dataset.i-BUILTIN.length,1);LS.s('mm_custom',custom);list()}};
+ else if(all.length<2)toast('最後の1つは削除できません');
+ else if(confirm('「'+m.name+'」を削除しますか？'+(m.builtin?'\n（最初から入っているマップです）':'')))removeMap(m.id)};
 /* ===== 起動 ===== */
-const dr=LS.g('mm_draft');loadMap(dr||blank('ko','desert'));if(dr)dirty=true;toast('1本指で配置・2本指でスクロール');
+let dr=LS.g('mm_draft');if(dr&&gone(dr.id))dr=null;loadMap(dr||blank('ko','desert'));if(dr)dirty=true;toast('1本指で配置・2本指でスクロール');
 })();
 </script></body></html>

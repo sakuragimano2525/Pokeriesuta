@@ -9,7 +9,7 @@
   'use strict';
   const $ = s => document.querySelector(s);
   const NAMEK = 'gemrush_name_v1';
-  let net = null, L = null, started = false, tok = 0, cards = [], built = false, toastT = 0, handing = false, picking = false, adopting = false, adT = 0, mapK = '';
+  let net = null, L = null, started = false, tok = 0, cards = [], built = false, toastT = 0, handing = false, picking = false, adopting = false, adT = 0, mapK = '', doneT0 = 0;
 
   function myName() {
     if (window.PF) return PF.name();          // プロフィール画面で決めた名前
@@ -86,7 +86,7 @@
     const my = ++tok;
     const fail = m => { if (my !== tok || started) return; wait(m || '接続できませんでした。戻ってもう一度お試しください', true); };
     const wd = setTimeout(() => { if (my === tok && !L) { fail('接続できませんでした（通信状態を確認してください）'); n.leave(); } }, 16000);
-    n.joinRandom({ name: myName(), nc: window.PF ? PF.nc() : 0, ch: sel, map: MAPID === 'hs' ? 'gem' : MAPID }, onLobby).then(() => {
+    n.joinRandom({ name: myName(), nc: window.PF ? PF.nc() : 0, ch: sel, map: MAPID }, onLobby).then(() => {
       clearTimeout(wd);
       if (my !== tok) { n.leave(); return; }      // 待っている間に戻った
       wait(null);
@@ -120,7 +120,7 @@
     /* ルームのマップが、この画面のマップと違う時は、そのマップの画面へルームごと引き継ぐ(再読み込みなし) */
     if (l.map && l.map !== MAPID && !started) { handoff(l.map); return; }
     render();
-    if (l.state === 'playing' && l.game && !started) beginGame(l);
+    if (l.state === 'playing' && l.game && !started && l.game.t0 !== doneT0) beginGame(l);   // 終わった試合(doneT0)をもう一度始めない
   }
 
   /* ---------- マップの引き継ぎ ---------- */
@@ -229,6 +229,16 @@
       }
       mb.classList.toggle('lock', me !== leader);
     }
+    /* 中央下：キャラ変更(いま選んでいるキャラを表示) */
+    const cb = $('#mrc');
+    if (cb) {
+      cb.hidden = !(L && ps[me]);
+      if (ps[me]) {
+        const c = CH[Math.max(0, Math.min(CH.length - 1, ps[me].ch | 0))];
+        cb.querySelector('.mrci').textContent = c.ic;
+        cb.querySelector('small').textContent = c.n;
+      }
+    }
     const btn = $('#mrg'), st = $('#mrs');
     if (!L || !ps[me]) { btn.hidden = true; st.textContent = ''; return; }
     btn.hidden = false;
@@ -274,6 +284,11 @@
       picking = true;
       if (window.MSUI) MSUI.openFor(L.map || MAPID);
     });
+    tap($('#mrc'), () => {
+      if (!L || started || !net) return;
+      sfx('cli', .9);
+      pickChar();
+    });
     tap($('#mri'), () => { sfx('cli', .9); $('#mrh').hidden = !$('#mrh').hidden; });
     tap($('#mrh'), () => { $('#mrh').hidden = true; });
     tap($('#mrg'), async () => {
@@ -289,8 +304,28 @@
     });
   }
 
+  /* 試合のあと：ホームへ戻らず、同じルームのロビーへ戻る */
+  function canReturn() { return !!net && started && !!L; }
+  function returnToRoom() {
+    if (L && L.game) doneT0 = L.game.t0;
+    started = false;
+    cards.forEach(c => { c.dataset.k = ''; });
+    $('#mrb3').hidden = true;
+    $('#mrh').hidden = true;
+    wait(null);
+    setView('room');
+    if (net && net.lobby) L = net.lobby;
+    render();
+  }
+
+  /* ルームでキャラを変えた(script.js の「選択」から)：ロビーの自分のキャラを更新して全員に見せる */
+  function setChar(i) {
+    if (net && L && !started) net.setProfile({ ch: i });
+    render();
+  }
+
   window.MRUI = {
-    open, adopt,
+    open, adopt, canReturn, returnToRoom, setChar,
     pickMap(id) { picking = false; if (net && L && net.pid === L.leader && id !== (L.map || MAPID)) net.setMap(id); },
     cancelPick() { picking = false; },
     map() { return (L && L.map) || MAPID; },
