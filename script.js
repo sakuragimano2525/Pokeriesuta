@@ -2509,9 +2509,10 @@ function kfPort(u,c,dead){
  if(dead){const x=document.createElement('em');x.innerHTML=KFI.sk;d.append(x)}
  return d}
 function woKill(v,k){
- if(!WO||!v||!k||k===v||k.team===v.team||state!='play')return;
+ if(!v||!k||k===v||k.team===v.team||state!='play')return;
  const mine=k.team==P0.team;
- try{sfx(mine?'killm':'killt',1)}catch(e){}
+ try{sfx(mine?'killm':'killt',1)}catch(e){}   /* 効果音(killm/killt)は全モード共通。左上/右上のキルログ表示は殲滅だけ */
+ if(!WO)return;
  try{
   const col=$(mine?'#kfL':'#kfR');if(!col)return;
   const side=u=>u.team==P0.team?'b':'r',el=document.createElement('div');el.className='kf'+(mine?'':' r');
